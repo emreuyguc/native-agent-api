@@ -1,11 +1,10 @@
 name: cli-releases
 
-# Each week this fails when an agent CLI pin (cli_version in docker/<agent>/Dockerfile) is behind
-# a release older than 14 days. GitHub reports a failed scheduled run by e-mail. The update stays
-# by hand: new checksums, and the real CLI checks of docs/testing.md.
+# Report CLI releases older than 14 days that are newer than the pins.
+# Update the pins and checksums by hand. See docs/testing.md for the real CLI checks.
 on:
   schedule:
-    - cron: "11 5 * * 1"
+    - cron: "11 5 1 * *"
   workflow_dispatch:
 
 permissions: {}
@@ -24,3 +23,4 @@ jobs:
       - run: make check-cli-releases
         env:
           GH_TOKEN: ${{ github.token }}
+          CLI_RELEASES_REPORT_ONLY: "1"

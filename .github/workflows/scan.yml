@@ -12,8 +12,13 @@ permissions: {}
 
 jobs:
   images:
+    name: scan (${{ matrix.image }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [claude, codex, edge]
     permissions:
       contents: read # find the latest release
       security-events: write # upload the results to code scanning
@@ -21,28 +26,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Pull the images of the latest release
-        id: images
+      - name: Pull the image of the latest release
+        id: image
         env:
           GH_TOKEN: ${{ github.token }}
           OWNER: ${{ github.repository_owner }}
+          IMAGE_NAME: ${{ matrix.image }}
         run: |
           version=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName | ltrimstr("v")')
-          images=""
-          for name in claude codex edge; do
-            image="ghcr.io/$OWNER/native-agent-api-$name:$version"
-            docker pull -q "$image"
-            images="$images $image"
-          done
-          echo "images=${images# }" >>"$GITHUB_OUTPUT"
+          image="ghcr.io/$OWNER/native-agent-api-$IMAGE_NAME:$version"
+          docker pull -q "$image"
+          echo "ref=$image" >>"$GITHUB_OUTPUT"
       - name: Scan
         env:
-          IMAGES: ${{ steps.images.outputs.images }}
+          IMAGE: ${{ steps.image.outputs.ref }}
         run: |
           mkdir -p sarif
-          make scan-images SCAN="$IMAGES" SARIF=sarif
+          make scan-images SCAN="$IMAGE" SARIF=sarif
       - uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         if: ${{ !cancelled() && hashFiles('sarif/*.sarif') != '' }}
         with:
           sarif_file: sarif
-          category: grype
+          category: grype-${{ matrix.image }}

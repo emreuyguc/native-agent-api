@@ -1,14 +1,12 @@
-# Weekly update pull requests for Go modules, the pinned GitHub Actions and the Docker base images.
-# A release is proposed only after 14 days, so a compromised or broken release can be withdrawn
-# before it reaches this repository.
-# The agent CLI releases (cli_version in docker/<agent>/Dockerfile) are updated by hand: Dependabot
-# does not know them.
+# Check for version updates once a month. Limit each entry to one open version update PR.
+# Wait 14 days before proposing a release. Update the agent CLI pins by hand.
 version: 2
 updates:
   - package-ecosystem: gomod
-    directories: [/, /tools, /tools/golangci-lint]
+    directories: [/, /tools, /tools/actionlint, /tools/golangci-lint]
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
     cooldown:
       default-days: 14
     groups:
@@ -18,7 +16,8 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
     cooldown:
       default-days: 14
     groups:
@@ -32,7 +31,8 @@ updates:
       - /docker/codex
       - /docker/edge
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
     cooldown:
       default-days: 14
     groups:
@@ -48,7 +48,8 @@ updates:
       - /tools/docker/shellcheck
       - /tools/docker/zizmor
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
     cooldown:
       default-days: 14
     groups:

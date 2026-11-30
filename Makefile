@@ -14,7 +14,7 @@ LDFLAGS := -s -w \
 # CI installs the same golangci-lint version as a binary and passes GOLANGCI_LINT=golangci-lint.
 GOLANGCI_LINT ?= go tool -modfile=tools/golangci-lint/go.mod golangci-lint
 TOOLS := go tool -modfile=tools/go.mod
-GO_MODULES := . tools tools/golangci-lint
+GO_MODULES := . tools tools/actionlint tools/golangci-lint
 tool_image = $(shell sed -n 's/^FROM //p' tools/docker/$(1)/Dockerfile)
 IMAGES := claude codex edge
 
@@ -73,7 +73,7 @@ verify-modules: ## Check that every module is tidy and matches go.sum
 
 .PHONY: lint-workflows
 lint-workflows: ## Check the GitHub Actions workflows (actionlint)
-	$(TOOLS) actionlint
+	go tool -modfile=tools/actionlint/go.mod actionlint
 
 # Without a GitHub token zizmor runs offline. CI passes ZIZMOR_ONLINE=1 and GH_TOKEN to also look
 # up known vulnerable actions; GH_TOKEN reaches the container only then.
