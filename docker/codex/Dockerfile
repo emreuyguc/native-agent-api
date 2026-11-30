@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS gateway-build
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS gateway-build
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
@@ -28,7 +28,7 @@ RUN --mount=type=bind,source=.git,target=.git \
         -X github.com/emreuyguc/native-agent-api/internal/buildinfo.Date=$(git show -s --format=%cI HEAD)" \
       -o /out/native-agent-api ./cmd/native-agent-api
 
-FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS codex-download
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS codex-download
 ARG TARGETARCH
 WORKDIR /download
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
@@ -48,7 +48,7 @@ RUN set -eu; \
     tar -xzf codex.tar.gz -C package; \
     test -x package/bin/codex
 
-FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS runtime
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 LABEL org.opencontainers.image.title="native-agent-api-codex" \
       org.opencontainers.image.description="native-agent-api with the native Codex CLI package"
 # bash: Claude Code's Bash tool accepts only bash or zsh, and Codex prefers bash over sh.
