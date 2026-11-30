@@ -196,7 +196,8 @@ func TestInteractiveRunAcceptsMessagesUntilClosed(t *testing.T) {
 	if err := r.CloseInput(); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Send("late"); !errors.Is(err, run.ErrInputClosed) {
+	// The agent can finish between closing input and sending the late message.
+	if err := r.Send("late"); !errors.Is(err, run.ErrInputClosed) && !errors.Is(err, run.ErrFinished) {
 		t.Fatalf("Send after close = %v", err)
 	}
 	if snapshot = wait(t, r); snapshot.Status != run.StatusSucceeded || snapshot.Progress.Turns != 2 {

@@ -1,8 +1,9 @@
 #!/bin/sh
 # Check that each agent CLI pin (cli_version in docker/<agent>/Dockerfile) is at most 14 days
 # behind the upstream releases: scripts/check-cli-releases.sh (or `make check-cli-releases`).
-# It fails when a newer stable release is older than 14 days. A release younger than that waits,
-# as Dependabot's cooldown does. GH_TOKEN, when set, raises the GitHub API rate limit.
+# A newer stable release older than 14 days fails the check by default.
+# Set CLI_RELEASES_REPORT_ONLY=1 to report outdated pins as a warning in GitHub Actions.
+# GH_TOKEN raises the GitHub API rate limit.
 set -eu
 cd "$(dirname "$0")/.."
 cooldown_days=14
@@ -62,6 +63,11 @@ check() {
 check claude anthropics/claude-code v
 check codex openai/codex rust-v
 [ "$behind" = 0 ] || {
-  echo "Update cli_version and the checksums in docker/<agent>/Dockerfile (docs/development.md)."
+  message='Update cli_version and the checksums in docker/<agent>/Dockerfile (docs/development.md).'
+  if [ "${CLI_RELEASES_REPORT_ONLY:-}" = 1 ]; then
+    printf '::warning::%s\n' "$message"
+    exit 0
+  fi
+  printf '%s\n' "$message"
   exit 1
 }

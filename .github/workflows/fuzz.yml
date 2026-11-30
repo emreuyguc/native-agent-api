@@ -2,11 +2,11 @@ name: fuzz
 
 # Every fuzz test searches for new failing inputs, one job per target. `make list-fuzz-targets`
 # finds the targets, so a new one joins without a change here. Each job keeps the inputs it found
-# in a cache and starts the next week from them. A failure uploads the input Go saved under
+# in a cache and starts the next run from them. A failure uploads the input Go saved under
 # testdata/fuzz/; docs/testing.md says how to keep it.
 on:
   schedule:
-    - cron: "41 3 * * 0"
+    - cron: "41 3 1 * *"
   workflow_dispatch:
 
 permissions:

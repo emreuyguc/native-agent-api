@@ -1,16 +1,16 @@
 name: ci
 
 on:
-  push:
-    branches: [main]
+  # The main ruleset requires these checks before merging each pull request.
   pull_request:
   # release.yml runs the checks before it publishes; it builds and pushes the images itself.
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older run. Runs on main and in release.yml finish.
+# A new push to a pull request cancels its older run. Release and manual checks finish.
 # The ci- prefix keeps the group apart from release.yml, which calls this workflow.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -52,6 +52,7 @@ jobs:
 
   # The release ships darwin binaries; process groups, the process table and os.Root differ there.
   macos:
+    if: github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -86,46 +87,63 @@ jobs:
         with:
           fail-on-severity: high
 
-  # `make build-images` builds the same Dockerfiles locally. Here each architecture builds on its
-  # own native runner, without QEMU, with a BuildKit cache per image and architecture in GitHub.
-  # The jobs start without waiting for `check`. The amd64 jobs keep the names `docker (<image>)`
-  # that the ruleset requires.
+  # Pull requests build changed images on amd64. Release builds cover both architectures.
+  # Keep the job names the ruleset requires even when the build steps skip.
   docker:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    name: docker (${{ matrix.image }}${{ matrix.arch == 'arm64' && ', arm64' || '' }})
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    if: github.event_name == 'pull_request'
+    name: docker (${{ matrix.image }})
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         image: [claude, codex, edge]
-        arch: [amd64, arm64]
     env:
-      # An agent image on amd64 is loaded into Docker, then smoke-tested and scanned.
-      TEST: ${{ matrix.arch == 'amd64' && matrix.image != 'edge' }}
+      TEST: ${{ matrix.image != 'edge' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
+      - name: Check for changes to image inputs
+        id: inputs
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          paths=(.dockerignore .github/workflows/ci.yml "docker/$IMAGE")
+          if [[ "$IMAGE" != edge ]]; then
+            paths+=(cmd internal go.mod go.sum Makefile .env.example)
+            paths+=(docker/compose.yaml docker/test-image.sh docker/verify.sh tools/docker/grype/Dockerfile)
+          fi
+          # The first parent of the PR merge commit is the base.
+          status=0
+          git diff --quiet HEAD^1 HEAD -- "${paths[@]}" || status=$?
+          case "$status" in
+            0) echo 'changed=false' >>"$GITHUB_OUTPUT" ;;
+            1) echo 'changed=true' >>"$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.inputs.outputs.changed == 'true'
       # The image to test rebuilds its runtime stage without the cache, so its Alpine packages are
       # current for the scan; the Go build and the CLI download come from the cache.
-      - name: Build ${{ matrix.image }} image (${{ matrix.arch }})
+      - name: Build ${{ matrix.image }} image
+        if: steps.inputs.outputs.changed == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: docker/${{ matrix.image }}/Dockerfile
-          platforms: linux/${{ matrix.arch }}
+          platforms: linux/amd64
           load: ${{ env.TEST == 'true' }}
           tags: ${{ env.TEST == 'true' && format('native-agent-api-imagetest-{0}:local', matrix.image) || '' }}
           no-cache-filters: ${{ env.TEST == 'true' && 'runtime' || '' }}
-          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=${{ matrix.image }}-amd64
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-amd64
       # An agent image must start hardened and healthy without a login, and its packages must have
       # no fixed high or critical vulnerability. The edge image is scanned weekly (scan.yml).
       - name: Smoke test ${{ matrix.image }} image
-        if: env.TEST == 'true'
+        if: env.TEST == 'true' && steps.inputs.outputs.changed == 'true'
         run: make test-image AGENT=${{ matrix.image }} NO_BUILD=1
       - name: Scan ${{ matrix.image }} image
-        if: env.TEST == 'true'
+        if: env.TEST == 'true' && steps.inputs.outputs.changed == 'true'
         run: make scan-images SCAN=native-agent-api-imagetest-${{ matrix.image }}:local

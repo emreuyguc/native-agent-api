@@ -21,6 +21,9 @@ Every check is a `make` target, and CI runs the same checks with the same tool v
 GitHub does it faster, CI uses its own tools: the released golangci-lint binary and a BuildKit
 cache for the images.
 
+The `ci` workflow checks pull requests before merge. The `release` workflow calls it again for version tags.
+Dependabot checks for version updates monthly, with one open version update PR per configuration entry.
+
 | Target | When | What it runs | Time (warm) |
 |---|---|---|---|
 | `make check-pre-commit` | Before a commit; needs only Go | `verify-modules`, `lint-go`, `lint-workflows`, `check-coverage` (runs `test`), `scan-vulnerabilities`, `check-licenses` | Seconds when little changed; about 50 s from scratch |
@@ -30,13 +33,13 @@ cache for the images.
 | Target | Checks | CI job |
 |---|---|---|
 | `verify-modules`, `lint-go`, `lint-workflows`, `check-coverage`, `scan-vulnerabilities`, `check-licenses`, `lint-scripts`, `lint-dockerfiles`, `check-release-config` | Modules, Go lint, workflow lint, tests and coverage, known vulnerabilities, licenses of the linked packages, shell scripts, Dockerfiles (Hadolint), `.goreleaser.yaml` | `ci` / `check` |
-| `test` | The tests on macOS, for the darwin binaries | `ci` / `macos` |
+| `test` | The tests on macOS, for the darwin binaries | `ci` / `macos`, for releases and manual runs |
 | `audit-workflows` | Workflow security (zizmor) | `ci` / `workflows` |
 | `check-api-compatibility BASE=…` | API changes that break clients | `api` / `breaking-changes` |
-| `test-fuzz FUZZTIME=…` | New fuzz inputs; `FUZZ_PKG=` and `FUZZ_TARGET=` pick one target; `check-all` uses 10 seconds per target | `fuzz`, weekly, one job of 10 minutes per target |
-| `check-cli-releases` | Each agent CLI pin is at most 14 days behind its releases | `cli-releases`, weekly |
-| `build-images` | The Docker images, without pushing | `ci` / `docker` (amd64 and arm64) |
-| `test-image AGENT=…` | One agent image starts hardened and healthy without a login (`docker/verify.sh`); `NO_BUILD=1` tests the image already built | `ci` / `docker` (amd64) |
+| `test-fuzz FUZZTIME=…` | New fuzz inputs; `FUZZ_PKG=` and `FUZZ_TARGET=` pick one target; `check-all` uses 10 seconds per target | `fuzz`, monthly, one job of 10 minutes per target |
+| `check-cli-releases` | Agent CLI releases older than 14 days and newer than the pins | `cli-releases`, monthly and on demand |
+| `build-images` | The Docker images, without pushing | `ci` / `docker` (amd64, when image inputs change); `release` builds and publishes both architectures |
+| `test-image AGENT=…` | One agent image starts hardened and healthy without a login (`docker/verify.sh`); `NO_BUILD=1` tests the image already built | `ci` / `docker` (amd64, when image inputs change) |
 | `scan-images SCAN=…` | Local images have no fixed high or critical vulnerability (Grype) | `ci` / `docker`; `scan`, weekly over the latest release |
 | `build-release-snapshot` | The release archives and SBOMs in `dist/`, without publishing | `release` publishes them |
 
@@ -67,7 +70,8 @@ provenance and publishing of a release.
 
 | Tools | Version pinned in | Runs with |
 |---|---|---|
-| actionlint, oasdiff, go-test-coverage, go-licenses | `tools/go.mod` | `go tool` |
+| oasdiff, go-test-coverage, go-licenses | `tools/go.mod` | `go tool` |
+| actionlint | `tools/actionlint/go.mod` | `go tool`; its own module for the YAML v4 prerelease API |
 | golangci-lint | `tools/golangci-lint/go.mod` | `go tool`; its own module because of its dependencies |
 | govulncheck | `go.mod` | `go tool` |
 | zizmor, ShellCheck, Hadolint, Grype, GoReleaser | `tools/docker/<name>/Dockerfile` (tag and digest) | Docker; the release workflow runs the same GoReleaser version |
@@ -76,8 +80,8 @@ None of them changes the product's dependencies. Dependabot updates all of them.
 
 ### Agent CLI versions
 
-Dependabot does not know the agent CLIs. The weekly `cli-releases` workflow fails when a pin is
-behind a release older than 14 days. To update one:
+Update the agent CLI pins by hand. The `cli-releases` workflow warns when a newer stable release is older than 14 days.
+`make check-cli-releases` returns an error for outdated pins. To update a pin:
 
 1. In `docker/<agent>/Dockerfile`, set `cli_version` and the SHA-256 of each platform download.
 2. Set `TestedVersion` in the adapter's `Descriptor` and the agent row of `README.md`; a test checks
