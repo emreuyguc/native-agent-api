@@ -33,13 +33,13 @@ Dependabot checks for version updates monthly, with one open version update PR p
 | Target | Checks | CI job |
 |---|---|---|
 | `verify-modules`, `lint-go`, `lint-workflows`, `check-coverage`, `scan-vulnerabilities`, `check-licenses`, `lint-scripts`, `lint-dockerfiles`, `check-release-config` | Modules, Go lint, workflow lint, tests and coverage, known vulnerabilities, licenses of the linked packages, shell scripts, Dockerfiles (Hadolint), `.goreleaser.yaml` | `ci` / `check` |
-| `test` | The tests on macOS, for the darwin binaries | `ci` / `macos` |
+| `test` | The tests on macOS, for the darwin binaries | `ci` / `macos`, for releases and manual runs |
 | `audit-workflows` | Workflow security (zizmor) | `ci` / `workflows` |
 | `check-api-compatibility BASE=…` | API changes that break clients | `api` / `breaking-changes` |
 | `test-fuzz FUZZTIME=…` | New fuzz inputs; `FUZZ_PKG=` and `FUZZ_TARGET=` pick one target; `check-all` uses 10 seconds per target | `fuzz`, monthly, one job of 10 minutes per target |
 | `check-cli-releases` | Agent CLI releases older than 14 days and newer than the pins | `cli-releases`, monthly and on demand |
-| `build-images` | The Docker images, without pushing | `ci` / `docker` (amd64 and arm64) |
-| `test-image AGENT=…` | One agent image starts hardened and healthy without a login (`docker/verify.sh`); `NO_BUILD=1` tests the image already built | `ci` / `docker` (amd64) |
+| `build-images` | The Docker images, without pushing | `ci` / `docker` (amd64, when image inputs change); `release` builds and publishes both architectures |
+| `test-image AGENT=…` | One agent image starts hardened and healthy without a login (`docker/verify.sh`); `NO_BUILD=1` tests the image already built | `ci` / `docker` (amd64, when image inputs change) |
 | `scan-images SCAN=…` | Local images have no fixed high or critical vulnerability (Grype) | `ci` / `docker`; `scan`, weekly over the latest release |
 | `build-release-snapshot` | The release archives and SBOMs in `dist/`, without publishing | `release` publishes them |
 

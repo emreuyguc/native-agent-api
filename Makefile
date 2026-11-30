@@ -155,8 +155,8 @@ build-release-snapshot: ## Build the release archives and SBOMs into dist/ witho
 check-release-config: ## Validate .goreleaser.yaml (GoReleaser, Docker)
 	docker run --rm -v "$(CURDIR)":/src:ro -w /src $(call tool_image,goreleaser) check
 
-# Three levels. The git hooks run the first two; check-all adds the slow builds that CI runs on
-# every pull request. docs/development.md lists which CI job runs which target.
+# The git hooks run the first two levels. check-all adds fuzzing and builds.
+# docs/development.md maps targets to CI jobs.
 .PHONY: check-pre-commit
 check-pre-commit: verify-modules lint-go lint-workflows check-coverage scan-vulnerabilities check-licenses ## Before a commit: Go checks, tests, coverage and licenses (needs only Go)
 	@echo "check-pre-commit: OK"
