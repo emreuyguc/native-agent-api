@@ -23,7 +23,7 @@
     ],
     "gateway_policy": ["--debug-file"]
   },
-  "hidden_options_used_by_adapter": ["--max-turns", "--permission-prompt-tool", "--system-prompt-file"],
+  "hidden_options_used_by_adapter": ["--append-system-prompt-file", "--max-turns", "--permission-prompt-tool", "--system-prompt-file"],
   "root_commands": {
     "api": ["auth", "doctor"],
     "native_management": [

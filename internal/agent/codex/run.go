@@ -176,6 +176,12 @@ func (c *conversation) openThread(ctx context.Context) error {
 		params["ephemeral"] = true
 	}
 	c.options.threadParams(params)
+	if c.request.AppendSystemPrompt != "" {
+		params["developerInstructions"] = c.request.AppendSystemPrompt
+	}
+	if c.request.HostApproval {
+		params["approvalsReviewer"] = "user"
+	}
 	method := "thread/start"
 	switch c.request.SessionMode {
 	case agent.SessionResume:
@@ -198,6 +204,16 @@ func (c *conversation) openThread(ctx context.Context) error {
 		return errors.New("codex app-server returned no thread id")
 	}
 	c.threadID = response.Thread.ID
+	// A resumed thread keeps the developerInstructions it started with and ignores new ones, so
+	// the text of this run joins the conversation as a developer message.
+	if c.request.FreshSystemPrompt && c.request.SessionMode != agent.SessionNew && c.request.AppendSystemPrompt != "" {
+		if _, err := c.call(ctx, "thread/inject_items", map[string]any{"threadId": c.threadID, "items": []any{map[string]any{
+			"type": "message", "role": "developer",
+			"content": []any{map[string]string{"type": "input_text", "text": c.request.AppendSystemPrompt}},
+		}}}); err != nil {
+			return fmt.Errorf("thread/inject_items: %w", err)
+		}
+	}
 
 	return nil
 }
@@ -249,8 +265,10 @@ func (c *conversation) startTurn(ctx context.Context, text string) error {
 		"threadId":      c.threadID,
 		"input":         []map[string]string{{"type": "text", "text": text}},
 		"model":         c.request.Model,
-		"effort":        c.request.Effort,
 		"sandboxPolicy": turnSandboxPolicy(c.request, c.sandbox),
+	}
+	if c.request.Effort != "" {
+		params["effort"] = c.request.Effort
 	}
 	if c.request.OutputSchema != nil {
 		params["outputSchema"] = c.request.OutputSchema
@@ -624,9 +642,13 @@ func (c *conversation) handleNotification(message rpcMessage, raw json.RawMessag
 		event.TurnStarted = true
 	case "item/agentMessage/delta":
 		var params struct {
-			Delta string `json:"delta"`
+			ThreadID string `json:"threadId"`
+			Delta    string `json:"delta"`
 		}
 		_ = json.Unmarshal(message.Params, &params)
+		if c.mainThread(params.ThreadID) {
+			event.Text = params.Delta
+		}
 		c.mu.Lock()
 		c.text.WriteString(params.Delta)
 		c.mu.Unlock()
@@ -634,6 +656,9 @@ func (c *conversation) handleNotification(message rpcMessage, raw json.RawMessag
 		c.captureUsage(message.Params)
 	case "item/started", "item/completed":
 		event.Observation = observation(message.Method, message.Params)
+		if message.Method == "item/completed" {
+			event.Text = c.messageText(message.Params)
+		}
 	case "turn/completed":
 		result, err := c.completed(message.Params, raw)
 		if err != nil {
@@ -651,6 +676,31 @@ func (c *conversation) handleNotification(message rpcMessage, raw json.RawMessag
 	}
 
 	return c.onEvent(event)
+}
+
+// mainThread reports whether a notification belongs to the run's own thread. Subagents work in
+// threads of their own.
+func (c *conversation) mainThread(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return id == "" || c.threadID == "" || id == c.threadID
+}
+
+// messageText is the text of a completed agentMessage item of the run's own thread.
+func (c *conversation) messageText(params json.RawMessage) string {
+	var completed struct {
+		ThreadID string `json:"threadId"`
+		Item     struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(params, &completed) != nil || completed.Item.Type != "agentMessage" || !c.mainThread(completed.ThreadID) {
+		return ""
+	}
+
+	return completed.Item.Text
 }
 
 // nativeTokens is a Codex token breakdown. Its inputTokens include the cached and cache-write

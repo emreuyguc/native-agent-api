@@ -23,6 +23,9 @@ explains behavior and policy.
 | `prompt` | User message over stdin |
 | `model.id`, `model.effort` | `--model`, `--effort` |
 | `instructions.system_prompt` | Temporary `--system-prompt-file` |
+| OpenAI format: `instructions` in a workspace | Temporary `--append-system-prompt-file` with `--system-prompt-snapshot off`, so each run uses its own text |
+| OpenAI format: no effort | No `--effort` |
+| OpenAI format: `deny` | `--permission-mode manual`; the gateway denies each prompt |
 | `output.schema` | `--json-schema` |
 | `?partial=true` on a stream | Always `--include-partial-messages`; the reader chooses whether to receive them |
 | `tools.permissions` | Bypass, or permission prompts answered by the client |

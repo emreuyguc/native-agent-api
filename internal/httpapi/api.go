@@ -324,6 +324,8 @@ func (s *Server) newAPI(mux *http.ServeMux) huma.API {
 		DefaultStatus: http.StatusCreated, MaxBodyBytes: 8 << 10, Errors: []int{404, 409, 422},
 	}, s.transfer("moved", s.workspaces.Move))
 
+	s.registerOpenAI(api)
+
 	// The {path...} wildcard is ServeMux syntax; OpenAPI names it {path}.
 	for key, item := range api.OpenAPI().Paths {
 		if fixed := strings.ReplaceAll(key, "...}", "}"); fixed != key {

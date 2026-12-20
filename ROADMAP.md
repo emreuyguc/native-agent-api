@@ -8,7 +8,7 @@ not promises or dates, and suggestions are welcome. Released changes are listed 
 flowchart LR
     A["✅ <b>Available · 0.1</b><br/>runs · sessions · workspaces<br/>native features · permissions<br/>usage · login · Docker"]
     B["🚧 <b>Planned</b><br/>security audit · signed releases<br/>metrics and tracing<br/>benchmarks · integration tests<br/>coverage reports"]
-    C["💡 <b>Under consideration</b><br/>MCP server · OpenAI-compatible API<br/>terminal sessions · credential import<br/>remote files · SQLite<br/>Windows · more agents"]
+    C["💡 <b>Under consideration</b><br/>MCP server · terminal sessions<br/>credential import<br/>remote files · SQLite<br/>Windows · more agents"]
     A --> B --> C
 ```
 
@@ -27,6 +27,14 @@ flowchart LR
 | Structured output (`output.schema`) | ✅ | ✅ |
 | Continue with remembered settings, fork, list, delete | ✅ | ✅ |
 | Managed workspaces, attached host directories, file API | ✅ | ✅ |
+
+### OpenAI-compatible API
+
+| Feature | Claude Code | Codex CLI |
+|---|:-:|:-:|
+| Chat Completions, Responses and models, streamed or whole ([details](docs/openai.md)) | ✅ | ✅ |
+| Workspace use with the agent's own tools, `bypass` or `deny` | ✅ | ✅ |
+| Native conversation through `previous_response_id` | ✅ | ✅ |
 
 ### Native agent features
 
@@ -78,7 +86,6 @@ flowchart LR
 | Idea | What it would add |
 |---|---|
 | MCP server | The gateway as an MCP server: any MCP client (another agent, an IDE, a chat app) can start runs, follow them and answer permissions as MCP tools, so one agent can hand work to another |
-| OpenAI-compatible API | An optional endpoint in the OpenAI API format (Responses, Chat Completions), so existing OpenAI SDKs and tools can call the served agent. Native-only data stays in the native API |
 | Native terminal sessions | The real `claude` / `codex` TUI of a session, in a terminal and on the web at once |
 | Credential import | A one-time, explicit copy of an existing login into the agent's profile |
 | Remote filesystem attachments | Workspaces backed by remote storage, for example through rclone |

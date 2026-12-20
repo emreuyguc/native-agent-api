@@ -43,7 +43,7 @@ func TestPinnedHelpSurfaceIsCompletelyClassified(t *testing.T) {
 	for command, groups := range surface.CommandOptions {
 		checkClassifications(t, command+" option", groups)
 	}
-	for _, required := range []string{"--max-turns", "--permission-prompt-tool", "--system-prompt-file"} {
+	for _, required := range []string{"--max-turns", "--permission-prompt-tool", "--system-prompt-file", "--append-system-prompt-file"} {
 		if !slices.Contains(surface.HiddenOptionsUsedByAdapter, required) {
 			t.Errorf("hidden adapter option %s is not recorded", required)
 		}

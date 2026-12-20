@@ -53,6 +53,7 @@ native-agent-api turns the native CLI into a service:
 | **Permissions** | Approve or deny each tool use from the client, once or for a session or workspace |
 | **Workspaces** | Managed workspaces with a file API, or attached project directories |
 | **Native features** | Tools, skills, hooks, plugins, subagents, MCP servers, native control requests |
+| **OpenAI format** | Chat Completions and Responses endpoints for existing OpenAI SDKs and tools ([details](docs/openai.md)) |
 | **Results and usage** | Structured output, turn and session tokens, context window, cost (Claude Code), subscription allowance |
 | **Agent management** | Login without a terminal, logout, status, model list, diagnostics |
 | **Security** | Token auth, IP allowlist, DNS-rebinding and cross-origin protection, redacted logs |
@@ -144,6 +145,7 @@ The interactive API reference is served at `/docs`, and the OpenAPI 3.1 document
 ## Documentation
 
 - [API concepts](docs/api.md): runs, sessions, events, permissions, provider sections
+- [OpenAI-compatible API](docs/openai.md): base URLs, supported, ignored and rejected fields
 - [Configuration](docs/configuration.md): every `NATIVE_AGENT_*` setting
 - [Security model](docs/security.md): read this before exposing the gateway
 - [Roadmap and feature status](ROADMAP.md): what works per agent, what is planned

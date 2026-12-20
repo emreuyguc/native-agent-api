@@ -114,6 +114,16 @@ func TestArguments(t *testing.T) {
 			notContains: []string{"bypassPermissions"},
 		},
 		{
+			name: "host approval overrides the mode of the native profile",
+			mutate: func(r *agent.Request) {
+				r.WorkspaceID, r.SessionID, r.SessionMode = strings.Repeat("a", 32), testSessionID, agent.SessionResume
+				r.Permissions, r.HostApproval, r.FreshSystemPrompt = agent.PermissionsAsk, true, true
+				r.Options = nil
+			},
+			contains:    []string{"--permission-mode manual", "--permission-prompts host", "--system-prompt-snapshot off"},
+			notContains: []string{"bypassPermissions"},
+		},
+		{
 			name: "fork",
 			mutate: func(r *agent.Request) {
 				r.WorkspaceID, r.SessionID, r.SessionMode = strings.Repeat("a", 32), testSessionID, agent.SessionFork
@@ -360,6 +370,40 @@ func TestConversationStreamsEventsAndResults(t *testing.T) {
 	if tokens == nil || tokens.Input == nil || *tokens.Input != 3 || fields.Reason != "success" ||
 		fields.Session.Models["claude-sonnet"].ContextWindow == nil {
 		t.Fatalf("tokens = %+v, provider fields = %+v", tokens, fields)
+	}
+}
+
+// TestConversationTextAndAppendedPrompt: Text carries the main agent's messages only, and the
+// appended system prompt and the native effort reach the CLI as asked.
+func TestConversationTextAndAppendedPrompt(t *testing.T) {
+	t.Parallel()
+	script := `#!/bin/sh
+case " $* " in *" --effort "*|*" --system-prompt-file "*) exit 3;; esac
+while [ $# -gt 0 ]; do [ "$1" = --append-system-prompt-file ] && prompt=$(cat "$2"); shift; done
+read -r line
+printf '%s\n' '{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hel"}}}'
+printf '%s\n' '{"type":"stream_event","parent_tool_use_id":"t1","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"sub"}}}'
+printf '%s\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"text","text":"hello"}]}}'
+printf '%s\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"t1","name":"Task","input":{}}]}}'
+printf '%s\n' '{"type":"assistant","parent_tool_use_id":"t1","message":{"content":[{"type":"text","text":"subagent"}]}}'
+printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' "$prompt"
+cat >/dev/null
+`
+	request := baseRequest()
+	request.Effort, request.NativeEffort, request.AppendSystemPrompt = "", true, "be exact"
+	events, err := converse(t, newClaude(t, claude.Options{Binary: FakeCLI(t, script), TempDir: t.TempDir(), WorkDir: t.TempDir()}), request, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, event := range events {
+		texts = append(texts, event.Text)
+	}
+	if want := []string{"hel", "", "hello", "", "", ""}; !slices.Equal(texts, want) {
+		t.Fatalf("texts = %q, want %q", texts, want)
+	}
+	if got := events[len(events)-1].Result.Text; got != "be exact" {
+		t.Fatalf("appended system prompt = %q", got)
 	}
 }
 

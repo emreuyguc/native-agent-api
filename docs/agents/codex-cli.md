@@ -39,8 +39,13 @@ and experimental methods stay native: use the native control endpoint.
 
 ## Request policy
 
-- Model and reasoning effort are required.
+- Model and reasoning effort are required. Only a run in the [OpenAI format](../openai.md) can omit
+  the effort; the CLI then decides.
 - `tools.permissions`: `ask` → `on-request`, `bypass` → `never`.
+- `deny` in the OpenAI format → `on-request` with `approvalsReviewer: user`; the gateway denies each
+  request.
+- `instructions` in the OpenAI format: thread `developerInstructions` in a workspace. A resumed
+  thread ignores new ones, so the gateway adds them with `thread/inject_items`.
 - `NATIVE_AGENT_SANDBOX_MODE=cli`: workspace runs use the `workspace-write` sandbox,
   `tools.add_dirs` become `writableRoots`, and network access stays off. `external`: threads use
   `danger-full-access` and turns the `externalSandbox` policy, so the container enforces isolation

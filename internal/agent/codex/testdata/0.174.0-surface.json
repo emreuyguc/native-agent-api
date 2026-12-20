@@ -11,6 +11,7 @@
     "model/list",
     "skills/list",
     "thread/fork",
+    "thread/inject_items",
     "thread/list",
     "thread/read",
     "thread/resume",

@@ -89,6 +89,12 @@ type Event struct {
 	Type string          `json:"type"`
 	Time time.Time       `json:"time"`
 	Data json.RawMessage `json:"data"`
+	// Text is the main agent's assistant text (agent.Event.Text) for readers inside the
+	// gateway: a piece of a message on an EventPartial, the complete message on an EventAgent.
+	Text string `json:"-"`
+	// Offset is the position of a partial's Text in its message. A slow reader can miss
+	// partials; the offset shows the gap, and the complete message fills it.
+	Offset int `json:"-"`
 }
 
 // ErrorInfo says why a run failed or was cancelled.
@@ -139,7 +145,8 @@ type PermissionResolution struct {
 	Kind     string `json:"kind"     enum:"command,file_change,mcp,other"`
 	Behavior string `json:"behavior" enum:"allow,deny"`
 	Scope    string `json:"scope"    enum:"once,session,workspace"`
-	// Auto is true when an existing session/workspace rule answered without asking.
+	// Auto is true when the gateway answered without asking: a session/workspace rule allowed
+	// the request, or no client could answer it.
 	Auto bool `json:"auto"`
 }
 
@@ -288,6 +295,7 @@ type Run struct {
 	controls            []Control
 	partials            []Event
 	partialBase         uint64 // absolute index of partials[0]
+	textOffset          int    // Length of the partial text of the message in progress.
 	observations        map[string]Observation
 	observationOrder    []string
 	observationsDropped int
@@ -570,25 +578,34 @@ func (r *Run) Stream(ctx context.Context, cursor Cursor, send func(Event) error)
 }
 
 func (r *Run) appendLocked(eventType string, data json.RawMessage) {
+	r.appendTextLocked(eventType, data, "")
+}
+
+// appendTextLocked stores an event; text is the complete assistant message it carries, if any.
+func (r *Run) appendTextLocked(eventType string, data json.RawMessage, text string) {
 	if eventType != EventDone && eventType != EventError && len(r.events) >= r.maxEvents-1 {
 		r.cancel(errEventLimit)
 		return
 	}
 	now := time.Now().UTC()
-	r.events = append(r.events, Event{Seq: int64(len(r.events)) + 1, Type: eventType, Time: now, Data: data})
+	r.events = append(r.events, Event{Seq: int64(len(r.events)) + 1, Type: eventType, Time: now, Data: data, Text: text})
 	r.updated = now
+	if text != "" || eventType == EventTurn {
+		r.textOffset = 0 // The next partial starts a new message.
+	}
 	// A stored event completes (or follows) the message the partials belonged to.
 	r.partialBase += uint64(len(r.partials))
 	r.partials = nil
 	r.notifyLocked()
 }
 
-func (r *Run) appendPartialLocked(data json.RawMessage) {
+func (r *Run) appendPartialLocked(data json.RawMessage, text string) {
 	if len(r.partials) == maxPartials {
 		r.partials = r.partials[1:]
 		r.partialBase++
 	}
-	r.partials = append(r.partials, Event{Type: EventPartial, Time: time.Now().UTC(), Data: data})
+	r.partials = append(r.partials, Event{Type: EventPartial, Time: time.Now().UTC(), Data: data, Text: text, Offset: r.textOffset})
+	r.textOffset += len(text)
 	r.notifyLocked()
 }
 

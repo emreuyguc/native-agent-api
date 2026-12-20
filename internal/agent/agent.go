@@ -203,6 +203,10 @@ type Event struct {
 	// Partial marks incremental output (token deltas). Partial events are delivered to live
 	// readers but not stored: the complete message follows as a normal event.
 	Partial bool
+	// Text is assistant text of the main agent (never a subagent's), in a form every agent
+	// shares: the next piece of a message on a partial event, the complete message on the event
+	// that carries it. Raw stays the lossless native event.
+	Text string
 	// Diagnostic is bounded, redacted adapter diagnostic output requested by the client. It is
 	// a gateway event, not a native event.
 	Diagnostic string

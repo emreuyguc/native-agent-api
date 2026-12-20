@@ -44,22 +44,25 @@ type NativeTranscript struct {
 // Info is the minimal gateway-owned session metadata persisted across restarts. Its JSON form
 // is the metadata file format; the API shows View.
 type Info struct {
-	WorkspaceID      string           `json:"workspace_id"`
-	SessionID        string           `json:"session_id" format:"uuid"`
-	State            string           `json:"state" enum:"idle,active,completed,orphaned,unavailable"`
-	SessionMode      string           `json:"session_mode,omitempty" enum:"new,resume,fork"`
-	ForkFrom         string           `json:"fork_from,omitempty" format:"uuid"`
-	LastRunID        string           `json:"last_run_id,omitempty" format:"uuid"`
-	LastRunStatus    string           `json:"last_run_status,omitempty" enum:"succeeded,failed,cancelled"`
-	LastRunMode      string           `json:"last_run_mode,omitempty" enum:"new,resume,fork"`
-	ActiveRunID      string           `json:"active_run_id,omitempty" format:"uuid"`
-	NativeSessionID  string           `json:"native_session_id,omitempty"`
-	GatewayRuns      int              `json:"gateway_runs"`
-	RunsWithoutUsage int              `json:"runs_without_usage"`
-	ObservedUsage    *storedUsage     `json:"observed_usage,omitempty"`
-	CreatedAt        time.Time        `json:"created_at"`
-	UpdatedAt        time.Time        `json:"updated_at"`
-	NativeTranscript NativeTranscript `json:"native_transcript"`
+	WorkspaceID   string `json:"workspace_id"`
+	SessionID     string `json:"session_id" format:"uuid"`
+	State         string `json:"state" enum:"idle,active,completed,orphaned,unavailable"`
+	SessionMode   string `json:"session_mode,omitempty" enum:"new,resume,fork"`
+	ForkFrom      string `json:"fork_from,omitempty" format:"uuid"`
+	LastRunID     string `json:"last_run_id,omitempty" format:"uuid"`
+	LastRunStatus string `json:"last_run_status,omitempty" enum:"succeeded,failed,cancelled"`
+	LastRunMode   string `json:"last_run_mode,omitempty" enum:"new,resume,fork"`
+	// LastSucceededRunID is the latest run that answered. It differs from LastRunID after a
+	// failed or cancelled run.
+	LastSucceededRunID string           `json:"last_succeeded_run_id,omitempty" format:"uuid"`
+	ActiveRunID        string           `json:"active_run_id,omitempty" format:"uuid"`
+	NativeSessionID    string           `json:"native_session_id,omitempty"`
+	GatewayRuns        int              `json:"gateway_runs"`
+	RunsWithoutUsage   int              `json:"runs_without_usage"`
+	ObservedUsage      *storedUsage     `json:"observed_usage,omitempty"`
+	CreatedAt          time.Time        `json:"created_at"`
+	UpdatedAt          time.Time        `json:"updated_at"`
+	NativeTranscript   NativeTranscript `json:"native_transcript"`
 	// Settings are the run settings of the last run; continuing the session reuses them.
 	Settings *agent.Settings `json:"settings,omitempty"`
 }
@@ -359,6 +362,9 @@ func (r *Registry) Complete(workspaceID, sessionID, runID, status string, usage 
 	}
 	info.State, info.LastRunID, info.LastRunStatus, info.UpdatedAt = StateCompleted, runID, status, time.Now().UTC()
 	info.LastRunMode, info.ActiveRunID = info.SessionMode, ""
+	if status == "succeeded" {
+		info.LastSucceededRunID = runID
+	}
 	info.GatewayRuns++
 	if usage.Turns.Reported+usage.Turns.Unreported == 0 {
 		info.RunsWithoutUsage++
@@ -386,6 +392,25 @@ func (r *Registry) Get(sessionID string) (Info, error) {
 	}
 
 	return r.withAvailability(info), nil
+}
+
+// FindByRun returns the session that runID can continue: its latest run, or its latest run that
+// answered, so a client can retry after a failed run. A native conversation continues only from
+// its end, so an earlier run is not found.
+func (r *Registry) FindByRun(workspaceID, runID string) (Info, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !ids.ValidRunID(runID) {
+		return Info{}, ErrNotFound
+	}
+	for sessionID := range r.records {
+		info := r.records[sessionID]
+		if info.WorkspaceID == workspaceID && (info.LastRunID == runID || info.LastSucceededRunID == runID) {
+			return r.withAvailability(info), nil
+		}
+	}
+
+	return Info{}, ErrNotFound
 }
 
 // Bind records the provider-owned session identifier while the gateway session is active.
@@ -533,6 +558,9 @@ func valid(info Info) bool {
 		return false
 	}
 	if !slices.Contains([]string{StateIdle, StateActive, StateCompleted, StateOrphaned}, info.State) {
+		return false
+	}
+	if info.LastSucceededRunID != "" && !ids.ValidRunID(info.LastSucceededRunID) {
 		return false
 	}
 	if info.LastRunID != "" && !ids.ValidRunID(info.LastRunID) || info.ActiveRunID != "" && !ids.ValidRunID(info.ActiveRunID) {

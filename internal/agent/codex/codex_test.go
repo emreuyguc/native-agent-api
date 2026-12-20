@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -110,11 +111,11 @@ func TestAppServerConversationLifecycle(t *testing.T) {
 	conversation, err := adapter.Start(t.Context(), agent.Request{
 		Prompt: "hello", Model: "gpt-test", Effort: "high", OutputSchema: map[string]any{"type": "string"},
 		WorkspaceID: strings.Repeat("a", 32), SessionID: "123e4567-e89b-42d3-a456-426614174000",
-		SessionMode: agent.SessionNew, Permissions: agent.PermissionsAsk,
+		SessionMode: agent.SessionNew, Permissions: agent.PermissionsAsk, HostApproval: true,
 		WorkspaceDir: root, AddDirs: []string{extraRoot},
 		ResolveDir: func(dir string) (string, error) { return dir, nil },
 		Options: json.RawMessage(`{"config":{"mcp_servers":{"docs":{"command":"docs-mcp"}}},"developer_instructions":"be brief",` +
-			`"approvals_reviewer":"user","reasoning_summary":"concise","disabled_plugin_ids":[],"skill_roots":["` + extraRoot + `"]}`),
+			`"approvals_reviewer":"auto_review","reasoning_summary":"concise","disabled_plugin_ids":[],"skill_roots":["` + extraRoot + `"]}`),
 	}, func(event agent.Event) error {
 		events <- event
 
@@ -259,6 +260,7 @@ func TestNativeSessionResumeAndFork(t *testing.T) {
 				Prompt: "continue", Model: "gpt-test", Effort: "high", WorkspaceID: strings.Repeat("b", 32),
 				SessionID: "123e4567-e89b-42d3-a456-426614174000", SessionMode: test.mode,
 				Permissions: agent.PermissionsAsk, WorkspaceDir: root, AddDirs: []string{root},
+				AppendSystemPrompt: "new instructions", FreshSystemPrompt: true,
 			}
 			if test.mode == agent.SessionResume {
 				request.NativeSessionID = "parent-thread"
@@ -346,6 +348,46 @@ func TestCallWithoutWorkspaceIsReadOnly(t *testing.T) {
 	}
 }
 
+// TestTextAndAppendedPrompt: Text carries the messages of the run's own thread only, and the
+// appended system prompt and the native effort reach the app-server as asked.
+func TestTextAndAppendedPrompt(t *testing.T) {
+	root := t.TempDir()
+	adapter, err := codex.New(codex.Options{
+		Binary: helperBinary(t, root), ProfileDir: filepath.Join(root, "config"), HomeDir: root, User: "agent",
+		WorkDir: root, TempDir: root, Path: "/usr/bin:/bin", MaxOutputBytes: 1 << 20,
+		CommandTimeout: 30 * time.Second, SandboxMode: agent.SandboxCLI, Logger: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts, done := []string{}, make(chan struct{})
+	conversation, err := adapter.Start(t.Context(), agent.Request{
+		Prompt: "hi", Model: "gpt-test", NativeEffort: true, AppendSystemPrompt: "echo events",
+	}, func(event agent.Event) error {
+		if event.Text != "" {
+			texts = append(texts, fmt.Sprintf("%v:%s", event.Partial, event.Text))
+		}
+		if event.Result != nil {
+			close(done)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for the answer")
+	}
+	if want := []string{"true:effort=", "false:effort=<nil>"}; !slices.Equal(texts, want) {
+		t.Fatalf("texts = %q, want %q", texts, want)
+	}
+	if err := errors.Join(conversation.CloseInput(), conversation.Wait()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An app-server that exits at startup, for example on invalid configuration, reports its own
 // error instead of a broken pipe.
 func TestStartupFailureReportsAppServerError(t *testing.T) {
@@ -405,7 +447,7 @@ func TestCodexAppServerHelper(t *testing.T) {
 		}
 	}
 	var threadSandbox string
-	var skillRootsSet bool
+	var skillRootsSet, echoEvents, instructionsInjected bool
 	for scanner.Scan() {
 		var message struct {
 			ID     json.RawMessage `json:"id"`
@@ -436,6 +478,7 @@ func TestCodexAppServerHelper(t *testing.T) {
 			var params map[string]any
 			_ = json.Unmarshal(message.Params, &params)
 			threadSandbox, _ = params["sandbox"].(string)
+			echoEvents = params["developerInstructions"] == "echo events"
 			if params["ephemeral"] == true {
 				// A call without a workspace: read-only, no approvals, no MCP server.
 				config, _ := params["config"].(map[string]any)
@@ -474,13 +517,22 @@ func TestCodexAppServerHelper(t *testing.T) {
 				threadID = "forked-thread"
 			}
 			write(map[string]any{"id": message.ID, "result": map[string]any{"thread": map[string]string{"id": threadID}}})
+		case "thread/inject_items":
+			instructionsInjected = strings.Contains(string(message.Params), `"role":"developer"`) && strings.Contains(string(message.Params), "new instructions")
+			write(map[string]any{"id": message.ID, "result": map[string]any{}})
 		case "turn/start":
+			if threadSandbox == "danger-full-access" && !instructionsInjected {
+				// A resumed thread ignores the developerInstructions of thread/resume.
+				write(map[string]any{"id": message.ID, "error": map[string]any{"code": -32602, "message": "new instructions missing"}})
+				continue
+			}
 			var params struct {
 				SandboxPolicy struct {
 					Type          string   `json:"type"`
 					WritableRoots []string `json:"writableRoots"`
 					NetworkAccess any      `json:"networkAccess"`
 				} `json:"sandboxPolicy"`
+				Effort            any       `json:"effort"`
 				Summary           string    `json:"summary"`
 				DisabledPluginIDs *[]string `json:"disabledPluginIds"`
 			}
@@ -491,6 +543,13 @@ func TestCodexAppServerHelper(t *testing.T) {
 					continue
 				}
 				write(map[string]any{"id": message.ID, "result": map[string]any{"turn": map[string]string{"id": "turn-1"}}})
+				for _, thread := range []string{"subagent-thread", "ephemeral-thread"} {
+					if !echoEvents {
+						break
+					}
+					write(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": thread, "turnId": "turn-1", "itemId": "message-1", "delta": "effort="}})
+					write(map[string]any{"method": "item/completed", "params": map[string]any{"threadId": thread, "turnId": "turn-1", "item": map[string]any{"id": "message-1", "type": "agentMessage", "text": fmt.Sprintf("effort=%v", params.Effort)}}})
+				}
 				write(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": "ephemeral-thread", "turn": map[string]any{
 					"id": "turn-1", "status": "completed", "items": []any{map[string]string{"id": "message-1", "type": "agentMessage", "text": "answer"}},
 				}}})

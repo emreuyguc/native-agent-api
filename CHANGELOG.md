@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- OpenAI-compatible API: `/openai/v1` and `/openai/workspaces/{workspace_id}/{permissions}/v1` serve
+  Chat Completions, Responses and the model list to existing OpenAI SDKs and tools. Request fields
+  without an equivalent in the CLI are named in the `X-Ignored-Parameters` response header. See
+  `docs/openai.md`.
 - Releases: `checksums.txt.sigstore.json` holds the signed build provenance of the archives.
   `gh attestation verify <archive> --bundle checksums.txt.sigstore.json` checks it without the
   GitHub attestation API.

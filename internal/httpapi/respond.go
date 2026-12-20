@@ -62,6 +62,17 @@ func init() { //nolint:gochecknoinits // Huma exposes its error constructor as a
 
 		return problem
 	}
+	huma.NewErrorWithContext = func(ctx huma.Context, status int, message string, errs ...error) huma.StatusError {
+		problem := huma.NewError(status, message, errs...)
+		if ctx == nil {
+			return problem
+		}
+		if path := ctx.URL().Path; isOpenAIPath(path) {
+			return openAIProblem(problem)
+		}
+
+		return problem
+	}
 }
 
 // withRequestID is a Huma transformer: it stamps the request ID on every error body.
@@ -106,6 +117,11 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 func writeError(w http.ResponseWriter, r *http.Request, status int, code errorCode, message string) {
 	problem := newProblem(status, code, message)
+	if isOpenAIPath(r.URL.Path) {
+		converted := openAIProblem(problem)
+		writeJSON(w, converted.GetStatus(), converted)
+		return
+	}
 	problem.RequestID = logx.RequestID(r.Context())
 	w.Header().Set("Content-Type", problemType)
 	writeJSON(w, status, problem)

@@ -28,11 +28,17 @@ func Arguments(r agent.Request, o RequestOptions, sandbox agent.SandboxMode, fil
 		"--verbose",
 		"--replay-user-messages",
 		"--model", r.Model,
-		"--effort", r.Effort,
 		"--settings", o.settings(sandbox, r.AddDirs),
 		"--no-chrome",
 		// Partial events are live-only; readers opt in with ?partial=true.
 		"--include-partial-messages",
+	}
+	if r.Effort != "" {
+		args = append(args, "--effort", r.Effort)
+	}
+	if r.FreshSystemPrompt {
+		// By default the CLI records the first prompt and ignores the text of later runs.
+		args = append(args, "--system-prompt-snapshot", "off")
 	}
 	args = append(args, o.flags()...)
 
@@ -83,7 +89,10 @@ func Arguments(r agent.Request, o RequestOptions, sandbox agent.SandboxMode, fil
 	if r.Permissions == agent.PermissionsAsk {
 		// Prompts arrive as control_request messages on stdout; answers go to stdin. Without
 		// permission_mode the CLI keeps its own default mode.
-		if o.PermissionMode != "" {
+		switch {
+		case r.HostApproval:
+			args = append(args, "--permission-mode", "manual")
+		case o.PermissionMode != "":
 			args = append(args, "--permission-mode", o.PermissionMode)
 		}
 		return append(args, "--permission-prompts", "host", "--permission-prompt-tool", "stdio")

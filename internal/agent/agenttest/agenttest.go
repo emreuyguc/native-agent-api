@@ -298,7 +298,13 @@ func (s *Session) AskControl(id, subtype string) error {
 // Partial emits an incremental output event.
 func (s *Session) Partial(text string) error {
 	raw, _ := json.Marshal(map[string]string{"type": "stream_event", "delta": text})
-	return s.onEvent(agent.Event{Type: "stream_event", Raw: raw, Partial: true})
+	return s.onEvent(agent.Event{Type: "stream_event", Raw: raw, Partial: true, Text: text})
+}
+
+// Message emits a complete assistant message.
+func (s *Session) Message(text string) error {
+	raw, _ := json.Marshal(map[string]string{"type": "assistant", "text": text})
+	return s.onEvent(agent.Event{Type: "assistant", Raw: raw, Text: text})
 }
 
 // Echo answers every message with "echo: <text>" after one assistant event.

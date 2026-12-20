@@ -78,6 +78,7 @@ CLI: `make test-host AGENT=claude|codex`.
 | F-6 | A control character inside a token (`Bear\x00er …`) slips past redaction | Control characters are stripped before redaction | `FuzzMessage` |
 | F-7 | Under `cli`, file tools run outside the sandbox; the agent writes an MCP server to `.mcp.json` or `.codex/config.toml`, and the next run starts it unconfined | Claude: `Edit` deny rules for `.mcp.json`, `.claude/**`, `.git/**` in the workspace and add_dirs. Codex: threads open without `cwd`, so project config, hooks and exec policies never load (`AGENTS.md` still does) | `TestAgentWrittenConfigNeverStarts` (host) |
 | F-8 | Codex records every workspace as trusted in `~/.codex/config.toml`, which lets project config load (F-7) | Threads open without `cwd`; the native profile stays unchanged | Conformance fake rejects `cwd`; `TestAgentWrittenConfigNeverStarts` (host) |
+| F-10 | An OpenAI client cannot answer permission requests. A reviewer or a mode in the owner's native profile (Codex `approvals_reviewer = "auto_review"`, a Claude default mode) approves them under the `deny` base URL | The base URL names `bypass` or `deny`; every other value is rejected. `deny` sends each request to the gateway (Codex `approvalsReviewer: user`, Claude `--permission-mode manual`), which denies it unless a rule allows it | `TestOpenAIWorkspacePermissions`, `TestArguments`, `TestAppServerConversationLifecycle` |
 
 ## Decisions
 
@@ -86,6 +87,7 @@ CLI: `make test-host AGENT=claude|codex`.
 | D-1 | Gateway and agent share one OS user | Separate users need `CAP_SETUID`, which turns a gateway compromise into root in the container, for little gain: the agent reads its own login anyway. See the limits below |
 | D-2 | Loopback may run without a token | For local use. F-1 and F-2 stop web pages; other processes of the same user already are that user; a sandboxed agent cannot connect to `127.0.0.1` |
 | D-3 | Egress is open by default; a restricted overlay is optional | Web tools, MCP and package installs need it. `docker/compose.egress.yaml` allows only the provider API and listed hosts |
+| D-4 | `deny` is not read-only | The CLI decides what needs approval. Edits inside its sandbox and tools that the owner's native settings or hooks allow still run. Use `/openai/v1` for answers without tools |
 
 ## Known limits
 
