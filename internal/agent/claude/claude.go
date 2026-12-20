@@ -57,7 +57,7 @@ var Descriptor = agent.Info{
 		agent.CapabilityTools,
 	},
 	LoginMethods:  []string{LoginClaudeAI, LoginConsole},
-	TestedVersion: "2.1.318",
+	TestedVersion: "2.1.337",
 	Docs:          "docs/agents/claude-code.md",
 }
 

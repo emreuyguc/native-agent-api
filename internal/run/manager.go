@@ -50,6 +50,10 @@ type Options struct {
 	// Interactive keeps the conversation open after a turn until CloseInput, Cancel or
 	// IdleTimeout. Otherwise input is closed after the first turn.
 	Interactive bool
+	// Unattended marks a run whose client cannot answer requests. A permission request that no
+	// rule allows is denied and a control request is rejected, instead of waiting for the turn
+	// timeout.
+	Unattended bool
 	// TurnTimeout bounds each turn (including time spent waiting for permission answers).
 	TurnTimeout time.Duration
 	// IdleTimeout closes an interactive run that has had no turn for this long.
@@ -200,13 +204,17 @@ func (r *Run) handleLocked(event agent.Event, opts Options, log *slog.Logger) er
 	}
 	switch {
 	case event.Partial:
-		r.appendPartialLocked(event.Raw)
+		r.appendPartialLocked(event.Raw, event.Text)
 		return nil
 	case event.Diagnostic != "":
 		r.appendLocked(EventDiagnostic, mustJSON(map[string]string{"text": event.Diagnostic}))
 		return nil
 	case event.Permission != nil:
-		return r.permissionLocked(*event.Permission, log)
+		return r.permissionLocked(*event.Permission, opts.Unattended, log)
+	case event.Control != nil && opts.Unattended:
+		log.Info("control request rejected: no client can answer", "control_id", event.Control.ID)
+
+		return r.conv.Respond(event.Control.ID, nil, "No client can answer this request.")
 	case event.Control != nil:
 		control := Control{ControlRequest: *event.Control, Times: RequestTimes{CreatedAt: time.Now().UTC()}}
 		r.controls = append(r.controls, control)
@@ -218,7 +226,7 @@ func (r *Run) handleLocked(event agent.Event, opts Options, log *slog.Logger) er
 		r.stopTimer(&r.idleTimer)
 		r.armLocked(&r.turnTimer, opts.TurnTimeout, func() { r.cancel(errTurnTimeout) })
 	}
-	r.appendLocked(EventAgent, event.Raw)
+	r.appendTextLocked(EventAgent, event.Raw, event.Text)
 	if event.Observation != nil {
 		r.observeLocked(*event.Observation)
 	}
@@ -269,8 +277,13 @@ func (r *Run) agentTurnLocked(result *agent.Result, opts Options, log *slog.Logg
 	}
 }
 
-// permissionLocked answers from a rule when one matches, otherwise asks the client.
-func (r *Run) permissionLocked(request agent.PermissionRequest, log *slog.Logger) error {
+// unattendedDenial tells the agent why a request was denied in an unattended run.
+const unattendedDenial = "Denied: the client of this conversation cannot approve tool use. " +
+	"Do not retry; tell the user what you could not do."
+
+// permissionLocked answers from a rule when one matches, otherwise asks the client. Without a
+// client that can answer, it denies.
+func (r *Run) permissionLocked(request agent.PermissionRequest, unattended bool, log *slog.Logger) error {
 	if r.rules != nil {
 		if scope, ok := r.rules.Allowed(r.workspaceID, r.sessionID, request.Kind); ok {
 			r.appendLocked(EventPermissionResolved, mustJSON(PermissionResolution{
@@ -280,6 +293,14 @@ func (r *Run) permissionLocked(request agent.PermissionRequest, log *slog.Logger
 
 			return r.conv.Answer(agent.PermissionAnswer{ID: request.ID, Allow: true})
 		}
+	}
+	if unattended {
+		r.appendLocked(EventPermissionResolved, mustJSON(PermissionResolution{
+			ID: request.ID, Kind: request.Kind, Behavior: "deny", Scope: "once", Auto: true,
+		}))
+		log.Info("permission denied: no client can answer", "permission_id", request.ID, "kind", request.Kind)
+
+		return r.conv.Answer(agent.PermissionAnswer{ID: request.ID, Message: unattendedDenial})
 	}
 	pending := Permission{PermissionRequest: request, Times: RequestTimes{CreatedAt: time.Now().UTC()}}
 	r.pending = append(r.pending, pending)

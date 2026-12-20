@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -188,12 +189,18 @@ func (a *Agent) prepare(req agent.Request, options RequestOptions, scratch strin
 		}
 	}
 	args := Arguments(req, options, a.opts.SandboxMode, files)
-	if req.SystemPrompt != "" {
-		systemPath := filepath.Join(scratch, "system.txt")
-		if err := os.WriteFile(systemPath, []byte(req.SystemPrompt), 0o600); err != nil {
+	for _, prompt := range []struct{ flag, file, text string }{
+		{"--system-prompt-file", "system.txt", req.SystemPrompt},
+		{"--append-system-prompt-file", "append-system.txt", req.AppendSystemPrompt},
+	} {
+		if prompt.text == "" {
+			continue
+		}
+		path := filepath.Join(scratch, prompt.file)
+		if err := os.WriteFile(path, []byte(prompt.text), 0o600); err != nil {
 			return nil, fmt.Errorf("write system prompt: %w", err)
 		}
-		args = append(args, "--system-prompt-file", systemPath)
+		args = append(args, prompt.flag, path)
 	}
 	if req.OutputSchema != nil {
 		schema, err := json.Marshal(req.OutputSchema)
@@ -431,8 +438,17 @@ type nativeEvent struct {
 	Message *struct {
 		Model string            `json:"model"`
 		Usage *nativeTokenUsage `json:"usage"`
+		// Content is a list of blocks on assistant events; user events may carry a string.
+		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 	ParentToolUseID *string `json:"parent_tool_use_id"`
+	// Event is the model API event inside a stream_event.
+	Event struct {
+		Delta struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"delta"`
+	} `json:"event"`
 	// Origin is present on a turn the CLI did not start for a user message, e.g.
 	// {"kind":"task-notification"}; human turns omit it or report kind "human".
 	Origin *struct {
@@ -501,8 +517,15 @@ func (c *conversation) consume(stdout io.Reader, limit int64, onEvent agent.Even
 			if err := c.classifyControl(&event, native); err != nil {
 				return turns, events, err
 			}
+		case "stream_event":
+			if native.mainAgent() && native.Event.Delta.Type == "text_delta" {
+				event.Text = native.Event.Delta.Text
+			}
 		case "assistant":
 			c.recordCall(native)
+			if native.mainAgent() {
+				event.Text = native.messageText()
+			}
 		case "system":
 			event.TurnStarted = native.Subtype == "init"
 			event.Observation = taskObservation(native.Subtype, line)
@@ -542,6 +565,29 @@ func (c *conversation) consume(stdout io.Reader, limit int64, onEvent agent.Even
 	return turns, events, nil
 }
 
+// mainAgent reports whether the event belongs to the conversation itself, not to a subagent.
+func (e *nativeEvent) mainAgent() bool { return e.ParentToolUseID == nil || *e.ParentToolUseID == "" }
+
+// messageText is the text of an assistant event. Claude Code sends one event per content block,
+// so the text equals the text deltas streamed since the previous block.
+func (e *nativeEvent) messageText() string {
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if e.Message == nil || json.Unmarshal(e.Message.Content, &blocks) != nil {
+		return ""
+	}
+	var text strings.Builder
+	for _, block := range blocks {
+		if block.Type == "text" {
+			text.WriteString(block.Text)
+		}
+	}
+
+	return text.String()
+}
+
 func turnTokens(native nativeEvent) *agent.Tokens {
 	if native.Usage == nil {
 		return nil
@@ -556,7 +602,7 @@ func turnTokens(native nativeEvent) *agent.Tokens {
 // recordCall remembers the main agent's latest model call; subagent calls do not fill its
 // context.
 func (c *conversation) recordCall(native nativeEvent) {
-	if native.ParentToolUseID != nil && *native.ParentToolUseID != "" || native.Message == nil || native.Message.Usage == nil {
+	if !native.mainAgent() || native.Message == nil || native.Message.Usage == nil {
 		return
 	}
 	usage := native.Message.Usage

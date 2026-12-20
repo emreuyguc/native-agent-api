@@ -150,7 +150,7 @@ func (g *gateway) ask(workspace, prompt string) string {
 	var view struct {
 		Status string `json:"status"`
 		Result *struct {
-			Text string `json:"result"`
+			Text string `json:"text"`
 		} `json:"result"`
 	}
 	g.call(http.MethodPost, "/v1/ask", body, http.StatusOK, &view)

@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- OpenAI-compatible API: `/openai/v1` and `/openai/workspaces/{workspace_id}/{permissions}/v1` serve
+  Chat Completions, Responses and the model list to existing OpenAI SDKs and tools. Request fields
+  without an equivalent in the CLI are named in the `X-Ignored-Parameters` response header. See
+  `docs/openai.md`.
 - Releases: `checksums.txt.sigstore.json` holds the signed build provenance of the archives.
   `gh attestation verify <archive> --bundle checksums.txt.sigstore.json` checks it without the
   GitHub attestation API.
@@ -15,6 +19,16 @@ All notable changes to this project are documented here. The format is based on
 ### Changed
 
 - Releases: each image builds on a native amd64 or arm64 runner.
+- Docker: Claude Code 2.1.337 and Codex CLI 0.174.0 are the new tested and installed versions. The
+  base image is Alpine 3.24.4.
+
+### Fixed
+
+- Host tests: `make test-host` reads the answer from `result.text`.
+
+### Security
+
+- Go 1.27.5, which fixes GO-2026-7052 in `net/http`. The Docker build image is pinned to it.
 
 ## [0.2.1] - 2026-11-12
 

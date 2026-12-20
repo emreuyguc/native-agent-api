@@ -174,8 +174,20 @@ type runAccepted struct {
 	Body     run.Snapshot
 }
 
+// runMode is how the client takes part in a run.
+type runMode int
+
+const (
+	// runAsk answers one prompt.
+	runAsk runMode = iota
+	// runInteractive accepts further messages.
+	runInteractive
+	// runUnattended answers one prompt for a client that cannot answer the agent's requests.
+	runUnattended
+)
+
 // startRun validates req, takes a concurrency slot and the session lock, and starts the run.
-func (s *Server) startRun(ctx context.Context, req agent.Request, interactive bool) (*run.Run, error) {
+func (s *Server) startRun(ctx context.Context, req agent.Request, mode runMode) (*run.Run, error) {
 	if req.WorkspaceID != "" {
 		dir, err := s.workspaces.Dir(strings.TrimSpace(req.WorkspaceID))
 		if err != nil {
@@ -191,7 +203,7 @@ func (s *Server) startRun(ctx context.Context, req agent.Request, interactive bo
 	if err == nil {
 		err = s.agent.Validate(&req)
 	}
-	if err == nil {
+	if err == nil && req.Effort != "" {
 		err = s.models.validateEffort(ctx, s.agent, req.Model, req.Effort)
 	}
 	if err != nil {
@@ -256,7 +268,8 @@ func (s *Server) startRun(ctx context.Context, req agent.Request, interactive bo
 	started := s.runs.Start(run.Options{ //nolint:contextcheck // See above.
 		Agent:           s.agent,
 		Request:         req,
-		Interactive:     interactive,
+		Interactive:     mode == runInteractive,
+		Unattended:      mode == runUnattended,
 		TurnTimeout:     s.cfg.Limits.QueryTimeout,
 		IdleTimeout:     s.cfg.Limits.RunIdle,
 		MaxEvents:       s.cfg.Limits.MaxRunEvents,
@@ -274,7 +287,7 @@ func (s *Server) startRun(ctx context.Context, req agent.Request, interactive bo
 		Rules:     s.rules,
 		RequestID: logx.RequestID(ctx),
 	})
-	s.log.InfoContext(ctx, "run created", "run_id", started.ID(), "interactive", interactive,
+	s.log.InfoContext(ctx, "run created", "run_id", started.ID(), "interactive", mode == runInteractive,
 		"permissions", req.Permissions, "workspace_id", req.WorkspaceID, "session_id", req.SessionID)
 
 	return started, nil
@@ -291,7 +304,7 @@ func (s *Server) createRun(ctx context.Context, in *struct{ Body startRunRequest
 	body.settings().Apply(&req)
 	req.SessionID, req.SessionMode = ids.NewSessionID(), agent.SessionNew
 
-	return s.accepted(s.startRun(ctx, req, true))
+	return s.accepted(s.startRun(ctx, req, runInteractive))
 }
 
 // continueSession starts the next run of a session with its remembered settings.
@@ -309,7 +322,16 @@ func (s *Server) continueSession(ctx context.Context, in *struct {
 		stored = *info.Settings
 	}
 	req := agent.Request{Prompt: in.Body.Prompt, WorkspaceID: info.WorkspaceID, SessionID: info.SessionID}
+	// A run in the OpenAI format can leave the effort to the CLI; that choice is remembered too.
+	req.NativeEffort = info.Settings != nil && stored.Model.Effort == ""
 	in.Body.patch().Merge(stored).Apply(&req)
+	openSession(&req, info)
+
+	return s.accepted(s.startRun(ctx, req, runInteractive))
+}
+
+// openSession sets how the next run of a session opens its native conversation.
+func openSession(req *agent.Request, info session.Info) {
 	switch {
 	case info.NativeSessionID != "":
 		req.SessionMode = agent.SessionResume
@@ -318,8 +340,6 @@ func (s *Server) continueSession(ctx context.Context, in *struct {
 	default: // The first run ended before the CLI reported a conversation: start it again.
 		req.SessionMode = agent.SessionNew
 	}
-
-	return s.accepted(s.startRun(ctx, req, true))
 }
 
 // forkSession registers a copy of a session's conversation; its first continue forks natively.
@@ -348,7 +368,7 @@ func (s *Server) ask(ctx context.Context, in *struct{ Body askRequest }) (*huma.
 		return nil, fail(http.StatusUnprocessableEntity, codeInvalidRequest,
 			`tools.permissions "ask" needs an event stream to answer permission requests: use /v1/ask/stream`)
 	}
-	started, err := s.startRun(ctx, in.Body.request(), false)
+	started, err := s.startRun(ctx, in.Body.request(), runAsk)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +405,7 @@ type askStreamInput struct {
 }
 
 func (s *Server) askStream(ctx context.Context, in *askStreamInput) (*huma.StreamResponse, error) {
-	started, err := s.startRun(ctx, in.Body.request(), false)
+	started, err := s.startRun(ctx, in.Body.request(), runAsk)
 	if err != nil {
 		return nil, err
 	}
@@ -634,46 +654,13 @@ func writeEventSSE(w http.ResponseWriter, event run.Event) error {
 
 // writeSSE streams events with Seq > after as Server-Sent Events. The SSE id is the event
 // sequence number, so browsers and clients resume automatically with Last-Event-ID.
-func (s *Server) writeSSE(w http.ResponseWriter, r *http.Request, target *run.Run, after int64, partial bool) {
-	controller := http.NewResponseController(w)
-	// Streams may outlive the server's write timeout; turn and idle timeouts bound them, and
-	// streamWriteTimeout bounds each write.
-	deadline := func() { _ = controller.SetWriteDeadline(time.Now().Add(streamWriteTimeout)) }
-	deadline()
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.Header().Set("X-Run-ID", target.ID())
-	w.WriteHeader(http.StatusOK)
-	_ = controller.Flush()
-
-	heartbeat := time.NewTicker(sseHeartbeat)
-	defer heartbeat.Stop()
-	cursor := run.CursorAfter(after)
-	for {
-		events, changed, finished := target.Read(&cursor)
-		deadline()
-		for _, event := range events {
-			if event.Type == run.EventPartial && !partial {
-				continue
-			}
-			if err := writeEventSSE(w, event); err != nil {
-				return
-			}
+func (*Server) writeSSE(w http.ResponseWriter, r *http.Request, target *run.Run, after int64, partial bool) {
+	newSSE(w, r, target).follow(target, after, func(event run.Event) error {
+		if event.Type == run.EventPartial && !partial {
+			return nil
 		}
-		if err := controller.Flush(); err != nil || finished {
-			return
-		}
-		select {
-		case <-changed:
-		case <-heartbeat.C:
-			deadline()
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
-				return
-			}
-		case <-r.Context().Done():
-			return
-		}
-	}
+		return writeEventSSE(w, event)
+	})
 }
 
 // wsControl is a client → server WebSocket message.

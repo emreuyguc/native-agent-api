@@ -88,6 +88,16 @@ var operationSections = []struct {
 			{"moveFile", "Move file"},
 		}},
 	}},
+	{"OpenAI format", []operationGroup{
+		{"openai", "The OpenAI API format for existing SDKs and tools. A subset: the gateway's own API has every feature.", [][2]string{
+			{"openaiChat", "Chat completion"},
+			{"openaiResponse", "Response"},
+			{"openaiModels", "Models"},
+			{"openaiWorkspaceChat", "Chat completion (workspace)"},
+			{"openaiWorkspaceResponse", "Response (workspace)"},
+			{"openaiWorkspaceModels", "Models (workspace)"},
+		}},
+	}},
 	{"System", []operationGroup{
 		{"system", "Probes for monitoring.", [][2]string{
 			{"health", "Health"},

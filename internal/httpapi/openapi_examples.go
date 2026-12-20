@@ -36,7 +36,14 @@ func requestExamples() map[string][]requestExample {
 	}
 	transfer := map[string]any{"source": "src/main.go", "destination": "src/main_copy.go", "conflict": "error"}
 
+	chat := one(modelNote, map[string]any{
+		"model": "sonnet", "messages": []any{map[string]any{"role": "user", "content": "Explain HTTP/2 in one sentence."}},
+	})
+	response := one(modelNote, map[string]any{"model": "sonnet", "input": "Explain HTTP/2 in one sentence."})
+
 	return map[string][]requestExample{
+		"openaiChat": chat, "openaiWorkspaceChat": chat,
+		"openaiResponse": response, "openaiWorkspaceResponse": response,
 		"startLogin":      logins,
 		"submitLoginCode": one("Code from the sign-in page", map[string]any{"code": "<code shown by the sign-in page>"}),
 		"ask": one(modelNote, map[string]any{

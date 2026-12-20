@@ -21,7 +21,7 @@ type helpSurface struct {
 
 func TestPinnedHelpSurfaceIsCompletelyClassified(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile("testdata/2.1.318-surface.json")
+	data, err := os.ReadFile("testdata/2.1.337-surface.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestPinnedHelpSurfaceIsCompletelyClassified(t *testing.T) {
 	for command, groups := range surface.CommandOptions {
 		checkClassifications(t, command+" option", groups)
 	}
-	for _, required := range []string{"--max-turns", "--permission-prompt-tool", "--system-prompt-file"} {
+	for _, required := range []string{"--max-turns", "--permission-prompt-tool", "--system-prompt-file", "--append-system-prompt-file"} {
 		if !slices.Contains(surface.HiddenOptionsUsedByAdapter, required) {
 			t.Errorf("hidden adapter option %s is not recorded", required)
 		}

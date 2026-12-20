@@ -45,6 +45,16 @@ type Request struct {
 	Model        string
 	SystemPrompt string
 	Effort       string
+	// NativeEffort allows an empty Effort, which leaves the effort to the CLI.
+	NativeEffort bool
+	// AppendSystemPrompt is added to the agent's own system prompt, which SystemPrompt replaces.
+	AppendSystemPrompt string
+	// FreshSystemPrompt makes the system prompt of this run apply to this run only: a resumed
+	// conversation does not keep the text of an earlier run.
+	FreshSystemPrompt bool
+	// HostApproval sends every request for approval to the gateway. Without it, the owner's
+	// native profile can name a reviewer or a mode that approves in the client's place.
+	HostApproval bool
 	OutputSchema map[string]any
 	WorkspaceID  string
 	SessionID    string
@@ -95,7 +105,7 @@ func (r *Request) Stateless() bool { return r.WorkspaceID == "" }
 
 // Normalize trims fields and performs the agent-independent validation.
 func (r *Request) Normalize() error {
-	for _, field := range []*string{&r.Prompt, &r.Model, &r.SystemPrompt, &r.Effort, &r.WorkspaceID, &r.SessionMode, &r.Permissions} {
+	for _, field := range []*string{&r.Prompt, &r.Model, &r.SystemPrompt, &r.AppendSystemPrompt, &r.Effort, &r.WorkspaceID, &r.SessionMode, &r.Permissions} {
 		*field = strings.TrimSpace(*field)
 	}
 	r.SessionID = strings.ToLower(strings.TrimSpace(r.SessionID))
@@ -109,7 +119,9 @@ func (r *Request) Normalize() error {
 		return Invalid("model.id is required and contains unsupported characters")
 	case len(r.SystemPrompt) > MaxSystemPromptBytes:
 		return Invalid("instructions.system_prompt exceeds %d bytes", MaxSystemPromptBytes)
-	case r.Effort == "":
+	case len(r.AppendSystemPrompt) > MaxSystemPromptBytes:
+		return Invalid("the instructions exceed %d bytes", MaxSystemPromptBytes)
+	case r.Effort == "" && !r.NativeEffort:
 		return Invalid("model.effort is required")
 	}
 	if r.OutputSchema != nil {

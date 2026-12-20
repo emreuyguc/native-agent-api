@@ -108,6 +108,14 @@ api -X POST $U/v1/ask -d "{\"prompt\":\"Name a color.\",\"model\":$MODEL,\"outpu
 # Codex (OpenAI strict mode) requires "additionalProperties": false on every object.
 ```
 
+3.5 OpenAI format:
+
+```sh
+curl -sS -D - $U/openai/v1/chat/completions -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
+  -d '{"model":"<model ID>","temperature":0,"messages":[{"role":"user","content":"Reply with exactly PONG."}]}'
+# Expected: the header "X-Ignored-Parameters: temperature" and the message content "PONG".
+```
+
 ## 4. Workspaces and files
 
 ```sh
@@ -203,6 +211,14 @@ file is not created and the agent says the call was declined. Close the run with
 
 6.1 Scope `workspace` answers later requests of the same kind automatically;
 `GET /v1/workspaces/$WS/permissions` lists the rule, `POST …/permissions/clear` removes it.
+
+6.2 OpenAI format with `deny`: send the prompt above as `input`. Use a Codex profile with
+`approvals_reviewer = "auto_review"` to check that the gateway, not Codex, answers.
+
+```sh
+jq -n --arg p "$PROMPT" '{model:"<model ID>",input:$p}' | api $U/openai/workspaces/$WS/deny/v1/responses -d @- | jq -r '.output[].content[].text'
+# Expected: the agent says that the request was denied. Claude: perm.txt is not created.
+```
 
 ## 7. Native controls and options
 

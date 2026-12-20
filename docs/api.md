@@ -4,6 +4,8 @@ The generated OpenAPI document is the complete contract for routes, fields, resp
 validation: see `/docs`, `/openapi.yaml` or `native-agent-api openapi`. Reads are `GET`; every
 change is a `POST` to a path that names the action (`…/delete`, `…/cancel`). `GET /v1/agent`
 reports the served CLI, its version, the gateway build and [capabilities](#capabilities).
+The routes under `/openai/` follow the OpenAI format instead: see
+[OpenAI-compatible API](openai.md).
 
 Every fixed value of a field is listed on this page or, for a `provider` section, in the agent's
 [support document](agents/). The OpenAPI document lists the same values: an `enum` for request

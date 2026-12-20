@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -89,6 +90,10 @@ func TestPersistentSessionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A run in progress does not hide the conversation's latest answer from its workspace.
+	if found, err := registry.FindByRun(workspaceID, runID); err != nil || found.SessionID != sessionID || found.State != session.StateActive {
+		t.Fatalf("FindByRun = %+v, %v", found, err)
+	}
 	// While the next run is active, the last run keeps its own mode.
 	if view := mustGet(t, registry, sessionID).View(); view.LastRun.Mode != "new" || view.ActiveRun.Mode != "resume" || view.Lineage.Origin != session.OriginNew {
 		t.Fatalf("resumed session view = %+v", view)
@@ -97,6 +102,13 @@ func TestPersistentSessionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	resumeRelease()
+	for name, lookup := range map[string][2]string{
+		"an earlier run": {workspaceID, runID}, "another workspace": {strings.Repeat("b", 32), mustGet(t, registry, sessionID).LastRunID}, "no run ID": {workspaceID, ""},
+	} {
+		if _, err := registry.FindByRun(lookup[0], lookup[1]); !errors.Is(err, session.ErrNotFound) {
+			t.Fatalf("FindByRun with %s: %v", name, err)
+		}
+	}
 	forkID := ids.NewSessionID()
 	forkRelease, err := registry.Acquire(workspaceID, forkID, ids.NewRunID(), "fork", sessionID, nil, nil)
 	if err != nil {
