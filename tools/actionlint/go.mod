@@ -1,7 +1,7 @@
 // actionlint v1.7.12 uses the YAML v4 prerelease API.
 module github.com/emreuyguc/native-agent-api/tools/actionlint
 
-go 1.27.4
+go 1.27.5
 
 tool github.com/rhysd/actionlint/cmd/actionlint
 

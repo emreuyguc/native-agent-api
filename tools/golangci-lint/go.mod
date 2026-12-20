@@ -2,7 +2,7 @@
 // other tools. Run it with: go tool -modfile=tools/golangci-lint/go.mod golangci-lint
 module github.com/emreuyguc/native-agent-api/tools/golangci-lint
 
-go 1.27.4
+go 1.27.5
 
 tool github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 

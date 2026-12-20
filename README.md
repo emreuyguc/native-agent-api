@@ -85,8 +85,8 @@ sequenceDiagram
 
 | Agent | Native CLI | Tested CLI version | Support |
 |---|---|---|---|
-| `claude` | Claude Code | 2.1.318 | [Support details](docs/agents/claude-code.md) |
-| `codex` | Codex CLI | 0.167.0 | [Support details](docs/agents/codex-cli.md) |
+| `claude` | Claude Code | 2.1.337 | [Support details](docs/agents/claude-code.md) |
+| `codex` | Codex CLI | 0.174.0 | [Support details](docs/agents/codex-cli.md) |
 
 The adapters are verified against the tested CLI version, which the Docker images install. Other
 versions can differ in commands, flags and events. `GET /v1/agent` reports both the installed

@@ -24,7 +24,7 @@ func TestMaintenanceSurfaceUsesExplicitEnvironment(t *testing.T) {
 	script := `#!/bin/sh
 if [ -n "$NATIVE_AGENT_TEST_SECRET" ]; then echo inherited secret >&2; exit 9; fi
 case "$1" in
-  --version) echo "codex-cli 0.167.0" ;;
+  --version) echo "codex-cli 0.174.0" ;;
   doctor) echo '{"status":"ok"}' ;;
   login) echo "Logged in using ChatGPT" ;;
   *) echo "unexpected command" >&2; exit 8 ;;
@@ -41,7 +41,7 @@ esac
 		t.Fatal(err)
 	}
 	version, err := adapter.Version(context.Background())
-	if err != nil || strings.TrimSpace(version) != "codex-cli 0.167.0" {
+	if err != nil || strings.TrimSpace(version) != "codex-cli 0.174.0" {
 		t.Fatalf("version=%q err=%v", version, err)
 	}
 	diagnostics, err := adapter.Diagnostics(context.Background())
@@ -52,7 +52,7 @@ esac
 
 func TestPinnedSurfaceMatchesDescriptor(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile("testdata/0.167.0-surface.json")
+	data, err := os.ReadFile("testdata/0.174.0-surface.json")
 	if err != nil {
 		t.Fatal(err)
 	}

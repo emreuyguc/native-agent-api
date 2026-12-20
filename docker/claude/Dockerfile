@@ -4,7 +4,7 @@
 # Built through docker/compose.yaml with CONTAINER_AGENT=claude (see docker/README.md). The base
 # images are pinned here by tag and digest; update both together, in every Dockerfile.
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS gateway-build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS gateway-build
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
@@ -32,24 +32,24 @@ RUN --mount=type=bind,source=.git,target=.git \
         -X github.com/emreuyguc/native-agent-api/internal/buildinfo.Date=$(git show -s --format=%cI HEAD)" \
       -o /out/native-agent-api ./cmd/native-agent-api
 
-FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS claude-download
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS claude-download
 ARG TARGETARCH
 WORKDIR /download
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 # The Claude Code release the adapter is tested against, with the SHA-256 of each platform's
 # binary. Update all three together with TestedVersion in internal/agent/claude.
 RUN set -eu; \
-    cli_version=2.1.318; \
+    cli_version=2.1.337; \
     case "$TARGETARCH" in \
-        arm64) platform="linux-arm64-musl"; checksum=a5ec862f882101dbe3e959ec166ab144e902a8e8e76215a2345b3860fe92ad28 ;; \
-        amd64) platform="linux-x64-musl"; checksum=e6ff03823153a699d708c88c2fa87d18a1f6b45f13b14a985a221f8af442dd54 ;; \
+        arm64) platform="linux-arm64-musl"; checksum=7ba572ed08c0ff12023ac1e21a5f774b2a6b07b092594514b7e6ba03c53b017d ;; \
+        amd64) platform="linux-x64-musl"; checksum=cd423eaa2cbb6d52e20439213bb2c8828676bd4caad652f824b8b931f157470e ;; \
         *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     wget -q "https://downloads.claude.ai/claude-code-releases/${cli_version}/${platform}/claude" -O claude; \
     echo "${checksum}  claude" | sha256sum -c -; \
     chmod 0755 claude
 
-FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS runtime
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 LABEL org.opencontainers.image.title="native-agent-api-claude" \
       org.opencontainers.image.description="native-agent-api with the native Claude Code CLI"
 # bash: Claude Code's Bash tool accepts only bash or zsh, and Codex prefers bash over sh.

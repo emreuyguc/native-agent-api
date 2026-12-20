@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS gateway-build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS gateway-build
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
@@ -28,17 +28,17 @@ RUN --mount=type=bind,source=.git,target=.git \
         -X github.com/emreuyguc/native-agent-api/internal/buildinfo.Date=$(git show -s --format=%cI HEAD)" \
       -o /out/native-agent-api ./cmd/native-agent-api
 
-FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS codex-download
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS codex-download
 ARG TARGETARCH
 WORKDIR /download
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 # The Codex CLI release the adapter is tested against, with the SHA-256 of each platform's
 # package. Update all three together with the version in internal/agent/codex.
 RUN set -eu; \
-    cli_version=0.167.0; \
+    cli_version=0.174.0; \
     case "$TARGETARCH" in \
-        arm64) platform="aarch64-unknown-linux-musl"; checksum=0de261ecf1e7f3028a7952f03fca2093f749277d38590b78bb32f8567756bbb7 ;; \
-        amd64) platform="x86_64-unknown-linux-musl"; checksum=3bbf75e83de6b58aed28f2cf6e33ad423ec31fd4700a1457b94be557ea5a7c6e ;; \
+        arm64) platform="aarch64-unknown-linux-musl"; checksum=9f1bb312a958178ac3e08a1cadb39a9f1a7eaa8db49de69108e53c4500a5e90a ;; \
+        amd64) platform="x86_64-unknown-linux-musl"; checksum=c354d08714521549f1b7f68de00c1eceab1672ef621f421e803ba056a7a51013 ;; \
         *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     archive="codex-package-${platform}.tar.gz"; \
@@ -48,7 +48,7 @@ RUN set -eu; \
     tar -xzf codex.tar.gz -C package; \
     test -x package/bin/codex
 
-FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS runtime
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 LABEL org.opencontainers.image.title="native-agent-api-codex" \
       org.opencontainers.image.description="native-agent-api with the native Codex CLI package"
 # bash: Claude Code's Bash tool accepts only bash or zsh, and Codex prefers bash over sh.

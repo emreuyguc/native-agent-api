@@ -20,7 +20,7 @@ import (
 const (
 	Name    = "codex"
 	Binary  = "codex"
-	version = "0.167.0"
+	version = "0.174.0"
 
 	maxErrorMessage = 2_000
 )

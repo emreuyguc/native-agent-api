@@ -87,7 +87,7 @@ type agentIdentity struct {
 
 type agentCLI struct {
 	Binary        string `json:"binary" doc:"Executable the adapter starts."`
-	Version       string `json:"version,omitempty" doc:"Version reported by the native CLI; absent while the CLI cannot report it (see /ready)." example:"2.1.318 (Claude Code)"`
+	Version       string `json:"version,omitempty" doc:"Version reported by the native CLI; absent while the CLI cannot report it (see /ready)." example:"2.1.337 (Claude Code)"`
 	TestedVersion string `json:"tested_version" doc:"CLI version the adapter is verified against."`
 }
 
