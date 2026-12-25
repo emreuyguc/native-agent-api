@@ -243,7 +243,14 @@ func (s *Server) startRun(ctx context.Context, req agent.Request, mode runMode) 
 	releaseSession := func() {}
 	var bindSession func(string) error
 	req.RunID = ids.NewRunID()
-	if !req.Stateless() {
+	if !req.Stateless() && req.Ephemeral {
+		dir, err := s.workspaces.Dir(req.WorkspaceID)
+		if err != nil {
+			releaseSlot()
+			return nil, s.workspaceError(ctx, err)
+		}
+		req.WorkspaceDir = dir
+	} else if !req.Stateless() {
 		settings := agent.SettingsOf(&req)
 		release, err := s.sessions.Acquire(req.WorkspaceID, req.SessionID, req.RunID, req.SessionMode, req.ForkFrom, &settings, func() error {
 			dir, err := s.workspaces.Dir(req.WorkspaceID)
@@ -277,7 +284,7 @@ func (s *Server) startRun(ctx context.Context, req agent.Request, mode runMode) 
 		Release:         func() { releaseSession(); releaseSlot() },
 		Started:         bindSession,
 		Finished: func(snapshot run.Snapshot) {
-			if req.Stateless() {
+			if req.Stateless() || req.Ephemeral {
 				return
 			}
 			if err := s.sessions.Complete(req.WorkspaceID, req.SessionID, snapshot.ID, string(snapshot.Status), snapshot.Usage); err != nil {

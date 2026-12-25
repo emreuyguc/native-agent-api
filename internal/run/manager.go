@@ -160,7 +160,8 @@ func (m *Manager) Start(opts Options) *Run {
 	r.armLocked(&r.turnTimer, opts.TurnTimeout, func() { r.cancel(errTurnTimeout) })
 	early := r.early
 	r.early = nil
-	for _, event := range early {
+	for i := range early {
+		event := early[i]
 		if err := r.handleLocked(event, opts, log); err != nil {
 			log.Warn("event received during start could not be handled", "err", err)
 		}
@@ -226,7 +227,11 @@ func (r *Run) handleLocked(event agent.Event, opts Options, log *slog.Logger) er
 		r.stopTimer(&r.idleTimer)
 		r.armLocked(&r.turnTimer, opts.TurnTimeout, func() { r.cancel(errTurnTimeout) })
 	}
+	before := len(r.events)
 	r.appendTextLocked(EventAgent, event.Raw, event.Text)
+	if len(r.events) > before && (event.Phase != "" || len(event.Reasoning) > 0) {
+		r.events[before].Details = &MessageDetails{Phase: event.Phase, Reasoning: event.Reasoning}
+	}
 	if event.Observation != nil {
 		r.observeLocked(*event.Observation)
 	}
@@ -457,5 +462,14 @@ func (m *Manager) pruneLocked() {
 		for _, old := range finished[:excess] {
 			delete(m.runs, old.id)
 		}
+	}
+}
+
+// Forget removes a terminal run, including its events and response.
+func (m *Manager) Forget(r *Run) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.runs[r.id] == r && r.Snapshot().Status.Terminal() {
+		delete(m.runs, r.id)
 	}
 }

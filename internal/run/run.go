@@ -94,7 +94,14 @@ type Event struct {
 	Text string `json:"-"`
 	// Offset is the position of a partial's Text in its message. A slow reader can miss
 	// partials; the offset shows the gap, and the complete message fills it.
-	Offset int `json:"-"`
+	Offset  int             `json:"-"`
+	Details *MessageDetails `json:"-"`
+}
+
+// MessageDetails preserves native output order for Responses.
+type MessageDetails struct {
+	Phase     string
+	Reasoning []agent.Reasoning
 }
 
 // ErrorInfo says why a run failed or was cancelled.
@@ -275,6 +282,7 @@ type Trace struct {
 
 // Run is one agent conversation executing in the background. It is safe for concurrent use.
 type Run struct {
+	response                                                            any
 	id, requestID, workspaceID, sessionID, nativeSessionID, permissions string
 	interactive                                                         bool
 	rules                                                               Rules
@@ -628,4 +636,18 @@ func mustJSON(value any) json.RawMessage {
 	}
 
 	return data
+}
+
+// SetResponse ties an HTTP response record to the run's retention period.
+func (r *Run) SetResponse(record any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.response = record
+}
+
+// Response returns the response record, if the HTTP handler kept one.
+func (r *Run) Response() any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.response
 }

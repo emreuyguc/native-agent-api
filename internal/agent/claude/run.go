@@ -49,7 +49,21 @@ func (a *Agent) Start(ctx context.Context, req agent.Request, onEvent agent.Even
 		_ = os.RemoveAll(scratch)
 		return nil, err
 	}
-	args, err := a.prepare(req, options, scratch)
+	lines := []inputLine{newLine(agent.RoleUser, req.Prompt)}
+	switch {
+	case len(req.Input) > 0:
+		lines, err = inputLines(req.Input)
+	case len(req.PromptParts) > 0:
+		var blocks []any
+		blocks, err = partBlocks(req.PromptParts)
+		if err == nil {
+			lines = []inputLine{newLine(agent.RoleUser, blocks)}
+		}
+	}
+	var args []string
+	if err == nil {
+		args, err = a.prepare(req, options, scratch)
+	}
 	if err != nil {
 		_ = os.RemoveAll(scratch)
 		return nil, err
@@ -62,7 +76,7 @@ func (a *Agent) Start(ctx context.Context, req agent.Request, onEvent agent.Even
 	if cmd.Dir == "" {
 		cmd.Dir = scratch
 	}
-	cmd.Env = RunEnvironment(a.opts, options)
+	cmd.Env = RunEnvironment(a.opts, req, options)
 	stderr := iox.NewTailBuffer(32_000)
 	cmd.Stderr = stderr
 	stdin, stdinErr := cmd.StdinPipe()
@@ -84,35 +98,25 @@ func (a *Agent) Start(ctx context.Context, req agent.Request, onEvent agent.Even
 	log.InfoContext(ctx, "agent process started", "pid", cmd.Process.Pid, "model", req.Model,
 		"stateless", req.Stateless(), "permissions", req.Permissions)
 
+	nativeID := req.SessionID
+	if req.Stateless() || req.Ephemeral {
+		nativeID = ""
+	}
 	c := &conversation{
 		stdin:           stdin,
-		nativeSessionID: req.SessionID,
+		nativeSessionID: nativeID,
 		pending:         make(map[string]json.RawMessage),
 		pendingControl:  make(map[string]struct{}),
 		waiters:         make(map[string]chan controlResult),
 		done:            make(chan struct{}),
+		ended:           make(chan struct{}),
+		tools:           req.ClientTools,
+		reportReasoning: len(req.Input) > 0,
+		skipTurns:       historyTurns(lines),
 		log:             log,
 	}
-	var (
-		sendErr   error
-		exitTimer *time.Timer
-	)
-	if options.Initialize != nil {
-		// Sent before the first message, as the Agent SDK does; the response is forwarded
-		// to clients as a native control_response event.
-		request := maps.Clone(options.Initialize)
-		request["subtype"] = "initialize"
-		sendErr = c.write(map[string]any{"type": "control_request", "request_id": "gateway-initialize", "request": request})
-	}
-	if sendErr == nil {
-		sendErr = c.Send(req.Prompt)
-	}
-	if sendErr != nil {
-		// The CLI closed its input, usually because it exited at startup. Its output and stderr
-		// explain why, so the consumer below reports the failure. The timer stops a CLI that
-		// keeps running without input.
-		exitTimer = time.AfterFunc(startupExitGrace, cancel)
-	}
+	c.acknowledged = make(chan struct{}, c.skipTurns)
+	sent := make(chan error, 1)
 
 	go func() {
 		defer close(c.done)
@@ -121,13 +125,15 @@ func (a *Agent) Start(ctx context.Context, req agent.Request, onEvent agent.Even
 		started := time.Now()
 		turns, events, streamErr := c.consume(stdout, a.opts.MaxOutputBytes, onEvent)
 		c.failWaiters()
+		close(c.ended)
 		if streamErr != nil {
 			cancel() // Kills the process group so Wait does not block on a misbehaving CLI.
 		}
-		waitErr := cmd.Wait()
-		if exitTimer != nil {
-			exitTimer.Stop()
+		if errors.Is(streamErr, errToolCalls) {
+			streamErr = nil // The client runs the tools; its next request brings their results.
 		}
+		waitErr := cmd.Wait()
+		sendErr := <-sent
 		proctree.Reap(cmd.Process.Pid)
 		if options.Debug {
 			debugOutput := redact.Message(stderr.String(), 32_000)
@@ -169,13 +175,38 @@ func (a *Agent) Start(ctx context.Context, req agent.Request, onEvent agent.Even
 		}
 	}()
 
+	// The output is read already: the CLI asks for the client's tools and acknowledges history
+	// lines while the conversation is written.
+	var sendErr error
+	if options.Initialize != nil {
+		// Sent before the first message, as the Agent SDK does; the response is forwarded
+		// to clients as a native control_response event.
+		request := maps.Clone(options.Initialize)
+		request["subtype"] = "initialize"
+		sendErr = c.write(map[string]any{"type": "control_request", "request_id": "gateway-initialize", "request": request})
+	}
+	if sendErr == nil {
+		sendErr = c.open(ctx, lines)
+	}
+	if sendErr != nil {
+		// The CLI closed its input, usually because it exited at startup. Its output and stderr
+		// explain why, so the consumer above reports the failure. The timer stops a CLI that
+		// keeps running without input.
+		time.AfterFunc(startupExitGrace, cancel)
+	}
+	sent <- sendErr
+
 	return c, nil
 }
 
 // prepare writes per-run files and returns the CLI arguments.
 func (a *Agent) prepare(req agent.Request, options RequestOptions, scratch string) ([]string, error) {
-	files := Files{EmptyMCP: filepath.Join(scratch, "mcp.json")}
-	if err := os.WriteFile(files.EmptyMCP, []byte(`{"mcpServers":{}}`), 0o600); err != nil {
+	files := Files{StatelessMCP: filepath.Join(scratch, "mcp.json")}
+	servers := `{"mcpServers":{}}`
+	if len(req.ClientTools) > 0 {
+		servers = `{"mcpServers":{"` + clientServer + `":{"type":"sdk","name":"` + clientServer + `"}}}`
+	}
+	if err := os.WriteFile(files.StatelessMCP, []byte(servers), 0o600); err != nil {
 		return nil, fmt.Errorf("write MCP policy: %w", err)
 	}
 	if options.MCPConfig != nil {
@@ -227,6 +258,17 @@ type conversation struct {
 	// model call.
 	lastModel  string
 	lastPrompt *int64
+	// Also only for consume: the current model call, the native error of the turn, and the turns
+	// of history lines that are still to come.
+	step         modelStep
+	lastError    string
+	limitReached bool
+	skipTurns    int
+
+	tools           []agent.ClientTool
+	reportReasoning bool
+	acknowledged    chan struct{} // One entry per acknowledged history line.
+	ended           chan struct{} // Closed when the CLI's output has ended.
 
 	mu             sync.Mutex
 	stdin          io.WriteCloser
@@ -269,10 +311,7 @@ func (c *conversation) write(message any) error {
 
 // Send implements agent.Conversation.
 func (c *conversation) Send(text string) error {
-	return c.write(map[string]any{
-		"type":    "user",
-		"message": map[string]any{"role": "user", "content": text},
-	})
+	return c.write(newLine(agent.RoleUser, text))
 }
 
 // Interrupt implements agent.Conversation.
@@ -444,11 +483,22 @@ type nativeEvent struct {
 	ParentToolUseID *string `json:"parent_tool_use_id"`
 	// Event is the model API event inside a stream_event.
 	Event struct {
+		Type  string `json:"type"`
 		Delta struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"delta"`
+		Usage   nativeTokenUsage `json:"usage"`
+		Message struct {
+			Usage nativeTokenUsage `json:"usage"`
+		} `json:"message"`
 	} `json:"event"`
+	// Error is the native error name of an assistant event.
+	Error          json.RawMessage `json:"error"`
+	TerminalReason string          `json:"terminal_reason"`
+	RateLimitInfo  struct {
+		Status string `json:"status"`
+	} `json:"rate_limit_info"`
 	// Origin is present on a turn the CLI did not start for a user message, e.g.
 	// {"kind":"task-notification"}; human turns omit it or report kind "human".
 	Origin *struct {
@@ -467,6 +517,28 @@ type nativeTokenUsage struct {
 	OutputTokens        *int64 `json:"output_tokens"`
 	CacheReadTokens     *int64 `json:"cache_read_input_tokens"`
 	CacheCreationTokens *int64 `json:"cache_creation_input_tokens"`
+	OutputDetails       struct {
+		ThinkingTokens *int64 `json:"thinking_tokens"`
+	} `json:"output_tokens_details"`
+}
+
+func (u *nativeTokenUsage) common() *agent.Tokens {
+	return &agent.Tokens{
+		Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadTokens, CacheCreation: u.CacheCreationTokens,
+		Reasoning: u.OutputDetails.ThinkingTokens,
+	}
+}
+
+// update takes the counts that a later report of the same model call includes.
+func (u *nativeTokenUsage) update(later nativeTokenUsage) {
+	for target, value := range map[**int64]*int64{
+		&u.InputTokens: later.InputTokens, &u.OutputTokens: later.OutputTokens, &u.CacheReadTokens: later.CacheReadTokens,
+		&u.CacheCreationTokens: later.CacheCreationTokens, &u.OutputDetails.ThinkingTokens: later.OutputDetails.ThinkingTokens,
+	} {
+		if value != nil {
+			*target = value
+		}
+	}
 }
 
 type nativeModelUsage struct {
@@ -502,6 +574,9 @@ func (c *conversation) consume(stdout io.Reader, limit int64, onEvent agent.Even
 		if err := json.Unmarshal(line, &native); err != nil {
 			return turns, events, ErrInvalidStream
 		}
+		if c.loading(&native) {
+			continue
+		}
 		event := agent.Event{Type: native.Type, Raw: bytes.Clone(line), Partial: native.Type == "stream_event"}
 		if !event.Partial {
 			if turnBytes += int64(len(line)); turnBytes > limit {
@@ -514,18 +589,41 @@ func (c *conversation) consume(stdout io.Reader, limit int64, onEvent agent.Even
 				continue
 			}
 		case "control_request":
+			if handled, called := c.answerTools(&native); handled {
+				// Without a stream the call itself shows that the model step has ended.
+				if !called || c.step.streaming || len(c.step.calls) == 0 {
+					continue
+				}
+				event.Result = c.step.result(event.Raw)
+				break
+			}
 			if err := c.classifyControl(&event, native); err != nil {
 				return turns, events, err
 			}
 		case "stream_event":
-			if native.mainAgent() && native.Event.Delta.Type == "text_delta" {
+			if !native.mainAgent() {
+				break
+			}
+			if native.Event.Delta.Type == "text_delta" {
 				event.Text = native.Event.Delta.Text
+			}
+			if c.step.stream(&native) {
+				event.Partial, event.Result = false, c.step.result(event.Raw)
 			}
 		case "assistant":
 			c.recordCall(native)
 			if native.mainAgent() {
 				event.Text = native.messageText()
+				c.lastError = ""
+				if _ = json.Unmarshal(native.Error, &c.lastError); c.lastError != "" {
+					event.Text = "" // The text describes the error, which the result repeats.
+				}
+				if reasoning := c.step.record(&native, c.tools); c.reportReasoning {
+					event.Reasoning = reasoning
+				}
 			}
+		case "rate_limit_event":
+			c.limitReached = native.RateLimitInfo.Status == "rejected"
 		case "system":
 			event.TurnStarted = native.Subtype == "init"
 			event.Observation = taskObservation(native.Subtype, line)
@@ -535,8 +633,9 @@ func (c *conversation) consume(stdout io.Reader, limit int64, onEvent agent.Even
 			agentInitiated := native.Origin != nil && native.Origin.Kind != "" && native.Origin.Kind != "human"
 			interrupted := !agentInitiated && c.interrupted.Swap(false)
 			result := outcome(native.Subtype, native.IsError == nil || *native.IsError, interrupted)
-			text, failure := native.Result, ""
+			text, failure, cause := native.Result, "", agent.Cause("")
 			if result != agent.OutcomeCompleted {
+				cause = c.failureCause(&native)
 				// A failed result carries the error description instead of an answer.
 				text, failure = "", redact.Message(native.Result, maxErrorMessage)
 				if failure == "" {
@@ -545,17 +644,20 @@ func (c *conversation) consume(stdout io.Reader, limit int64, onEvent agent.Even
 			}
 			fields := resultFields(native)
 			event.Result = &agent.Result{
-				Text: text, Outcome: result, Error: failure, Tokens: turnTokens(native), Context: c.contextUsage(fields.Session.Models),
+				Text: text, Outcome: result, Error: failure, Cause: cause, Tokens: turnTokens(native), Context: c.contextUsage(fields.Session.Models),
 				Provider:       agent.ResultProvider{Provider: agent.NewProvider(Name, fields, event.Raw)},
 				AgentInitiated: agentInitiated,
 			}
-			c.lastModel, c.lastPrompt = "", nil
+			c.lastModel, c.lastPrompt, c.lastError = "", nil, ""
 		}
 		events++
 		if onEvent != nil {
 			if err := onEvent(event); err != nil {
 				return turns, events, err
 			}
+		}
+		if event.Result != nil && len(event.Result.ToolCalls) > 0 {
+			return turns + 1, events, errToolCalls
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -593,10 +695,7 @@ func turnTokens(native nativeEvent) *agent.Tokens {
 		return nil
 	}
 
-	return &agent.Tokens{
-		Input: native.Usage.InputTokens, Output: native.Usage.OutputTokens,
-		CacheRead: native.Usage.CacheReadTokens, CacheCreation: native.Usage.CacheCreationTokens,
-	}
+	return native.Usage.common()
 }
 
 // recordCall remembers the main agent's latest model call; subagent calls do not fill its

@@ -264,7 +264,8 @@ func (f *fakeCLI) codex(args []string) error {
 			// Like the real app-server, notify before answering: the gateway must keep reading
 			// while it waits for the response.
 			f.write(map[string]any{"method": "thread/started", "params": map[string]any{"thread": map[string]string{"id": threadID}}})
-			reply(map[string]any{"thread": map[string]string{"id": threadID}})
+			// It also confirms the isolation that was asked for.
+			reply(map[string]any{"thread": map[string]string{"id": threadID}, "isolatedDynamicTools": message.Params["isolatedDynamicTools"]})
 		case "turn/start":
 			// Like the real app-server, a list field may be empty but never null.
 			if policy, ok := message.Params["sandboxPolicy"].(map[string]any); ok {

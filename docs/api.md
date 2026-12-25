@@ -19,10 +19,13 @@ Gateway-wide features (REST, streaming, files, workspaces) are not listed.
 
 | Capability | Meaning |
 |---|---|
+| `audio_input` | Inline audio inputs in the OpenAI format |
 | `auth` | Native login, login status and logout through the API |
+| `client_tools` | Tools that the client runs, in the OpenAI format |
 | `custom_agents` | Subagents defined per run |
 | `debug_output` | Native debug output on request |
 | `diagnostics` | GET /v1/agent/diagnostics |
+| `document_input` | Inline PDF document inputs in the OpenAI format |
 | `file_checkpointing` | Native file checkpoints for workspace runs |
 | `file_inputs` | Provider files downloaded into the workspace at run start |
 | `hooks` | Native hooks |
@@ -30,9 +33,11 @@ Gateway-wide features (REST, streaming, files, workspaces) are not listed.
 | `mcp` | MCP servers |
 | `models` | GET /v1/agent/models |
 | `native_control` | Native control requests in both directions |
+| `native_tool_choice` | Native tool_choice enforcement in the OpenAI format |
 | `partial_messages` | Partial output streamed as live chunks |
 | `permissions` | Tool permission requests (tools.permissions: ask) |
 | `plugins` | Native plugins |
+| `sampling` | Temperature, top_p and stop sequences in the OpenAI format |
 | `session_fork` | Forking a session |
 | `sessions` | Persisted sessions that later runs continue |
 | `skills` | Native skills |
@@ -131,7 +136,7 @@ A turn `result` is:
 - `text`: the answer;
 - `outcome`: `completed`, `failed`, `interrupted` or `limit_reached`, with `error` (redacted)
   saying why when it is not `completed`;
-- `tokens`: `input` (uncached), `output`, `cache_read`, `cache_creation`, summed over the turn's
+- `tokens`: `input` (uncached), `output`, `cache_read`, `cache_creation`, `reasoning` (part of output), summed over the turn's
   model calls. A count the CLI does not report stays absent rather than zero;
 - `context {window, used}`: how full the model's context window is after the turn;
 - `provider`: the native outcome code (`reason`), the agent's own usage (Claude: turn and

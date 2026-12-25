@@ -14,6 +14,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -31,19 +32,21 @@ import (
 
 // Server holds the dependencies shared by all handlers.
 type Server struct {
-	base       context.Context // Server lifetime; bounds background work such as logins.
-	logins     logins
-	models     modelCatalog
-	cfg        config.Config
-	log        *slog.Logger
-	agent      agent.Agent
-	runs       *run.Manager
-	rules      *permission.Store
-	workspaces *workspace.Store
-	roots      *fsroot.Set
-	sessions   *session.Registry
-	slots      chan struct{}
-	version    struct {
+	base          context.Context // Server lifetime; bounds background work such as logins.
+	logins        logins
+	models        modelCatalog
+	cfg           config.Config
+	log           *slog.Logger
+	agent         agent.Agent
+	runs          *run.Manager
+	rules         *permission.Store
+	workspaces    *workspace.Store
+	roots         *fsroot.Set
+	sessions      *session.Registry
+	conversations *conversationStore
+	compactKey    []byte
+	slots         chan struct{}
+	version       struct {
 		mu    sync.Mutex
 		value string
 	}
@@ -71,17 +74,22 @@ func New(base context.Context, cfg config.Config, a agent.Agent, logger *slog.Lo
 		return nil, err
 	}
 
+	compactKey := make([]byte, 32)
+	_, _ = rand.Read(compactKey)
+
 	return &Server{
-		base:       base,
-		cfg:        cfg,
-		log:        logger,
-		agent:      a,
-		runs:       run.NewManager(base, cfg.Limits.RunRetention, cfg.Limits.MaxRetainedRuns, logger),
-		rules:      permission.NewStore(),
-		workspaces: store,
-		sessions:   sessions,
-		roots:      roots,
-		slots:      make(chan struct{}, cfg.Limits.MaxConcurrent),
+		base:          base,
+		cfg:           cfg,
+		log:           logger,
+		agent:         a,
+		runs:          run.NewManager(base, cfg.Limits.RunRetention, cfg.Limits.MaxRetainedRuns, logger),
+		rules:         permission.NewStore(),
+		workspaces:    store,
+		sessions:      sessions,
+		conversations: newConversationStore(cfg.Limits.RunRetention, cfg.Limits.MaxRetainedRuns),
+		compactKey:    compactKey,
+		roots:         roots,
+		slots:         make(chan struct{}, cfg.Limits.MaxConcurrent),
 	}, nil
 }
 
@@ -89,6 +97,7 @@ func New(base context.Context, cfg config.Config, a agent.Agent, logger *slog.Lo
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	api := s.newAPI(mux)
+	mux.HandleFunc("GET /openai/v1/responses", s.responseSocket)
 	// Unknown paths answer with the same problem format as every other error.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, codeNotFound, "No operation exists at this path.")

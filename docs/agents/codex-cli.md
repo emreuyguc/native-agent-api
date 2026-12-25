@@ -64,11 +64,22 @@ and experimental methods stay native: use the native control endpoint.
 - App-server has no turn or output-token limit, so those Claude options are not in the Codex
   `provider` schema.
 
-An ask without a workspace is confined, because the app-server cannot remove every built-in tool:
-an `ephemeral` thread (nothing persisted) in a private throwaway directory, the `read-only` sandbox
-with `readOnly` turns and no network, approval policy `never`, and no MCP servers. This holds in both
-sandbox modes, so any command attempt fails closed. Only the `developer_instructions`,
+An ask without a workspace uses Codex 0.179.0 isolation: an `ephemeral` thread (nothing persisted)
+in a private throwaway directory, `isolatedDynamicTools: true` (verified in the `thread/start`
+response; older CLIs fail closed), empty `mcp_servers`, `environments` and
+`selectedCapabilityRoots`, `tool_output_token_limit` disabled, the `read-only` sandbox with
+`readOnly` turns and no network, and approval policy `never`. Only `developer_instructions`,
 `service_tier` and `reasoning_summary` options are accepted there.
+
+In the [OpenAI format](../openai.md), stateless requests inject prior conversation items with
+`thread/inject_items`, expose client function tools via `dynamicTools` and read tool calls and
+reasoning from `experimentalRawEvents`. Both stateless and workspace turns forward inline images and
+`input_audio` (`audio_url` / `type: "audio"`) natively; workspace turns with `store: false` set
+`ephemeral: true`. Codex 0.179.0 always sends `tool_choice: "auto"` upstream, so the gateway narrows
+`dynamicTools` for a named tool, checks required or named calls against the answer, and (with
+`NATIVE_AGENT_OPENAI_COMPAT=emulate`) adds an explicit developer directive and retries once. With
+`truncation: "disabled"`, an automatic `contextCompaction` event ends the run with
+`400 context_length_exceeded`.
 
 ## Provider options
 

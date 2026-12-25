@@ -449,3 +449,14 @@ func Permission(ctx context.Context, s *Session) error {
 		}
 	}
 }
+
+// Output emits an adapter event with structured output.
+func (s *Session) Output(event agent.Event) error {
+	if event.Raw == nil {
+		event.Raw = json.RawMessage(`{}`)
+	}
+	if event.Result != nil {
+		event.Result.Provider = resultProvider(event.Raw)
+	}
+	return s.onEvent(event)
+}

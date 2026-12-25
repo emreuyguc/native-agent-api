@@ -207,6 +207,11 @@ type Event struct {
 	// shares: the next piece of a message on a partial event, the complete message on the event
 	// that carries it. Raw stays the lossless native event.
 	Text string
+	// Phase is how the model labeled the complete message in Text, or empty.
+	Phase string
+	// Reasoning is what the event completes of the main agent's reasoning, in a stateless run with
+	// Input.
+	Reasoning []Reasoning
 	// Diagnostic is bounded, redacted adapter diagnostic output requested by the client. It is
 	// a gateway event, not a native event.
 	Diagnostic string
@@ -271,6 +276,10 @@ type Result struct {
 	// Error says why the turn did not complete (redacted); set exactly when outcome is not
 	// completed.
 	Error string `json:"error,omitempty"`
+	// Cause classifies the error, when the agent said what went wrong.
+	Cause Cause `json:"-"`
+	// ToolCalls are the calls of client tools the turn ended with, in order. The client runs them.
+	ToolCalls []ToolCall `json:"tool_calls,omitempty" doc:"Only in the OpenAI format: the calls of the client's own tools that ended the turn."`
 	// Tokens are the turn's token counts; absent when the agent reported none.
 	Tokens *Tokens `json:"tokens,omitempty"`
 	// Context is how full the model's context window is after the turn; absent when the turn
@@ -283,6 +292,27 @@ type Result struct {
 	// as a native event but does not count it as a turn or replace the run result.
 	AgentInitiated bool `json:"-"`
 }
+
+// Cause is why a turn failed, in a form every agent shares. The zero value is unknown.
+type Cause string
+
+// Causes.
+const (
+	// CauseLogin: the provider does not accept the native login.
+	CauseLogin Cause = "login"
+	// CauseUsageLimit: the allowance of the account is used up until it resets or is raised.
+	CauseUsageLimit Cause = "usage_limit"
+	// CauseRateLimit: too many requests in a short time.
+	CauseRateLimit Cause = "rate_limit"
+	// CauseOverloaded: the provider has no capacity now.
+	CauseOverloaded Cause = "overloaded"
+	// CauseModel: the model does not exist or the account may not use it.
+	CauseModel Cause = "model"
+	// CauseContext: the conversation does not fit the context window.
+	CauseContext Cause = "context"
+	// CauseRequest: the provider rejected the content of the request.
+	CauseRequest Cause = "request"
+)
 
 // ContextUsage is the occupancy of the model's context window.
 type ContextUsage struct {
@@ -301,15 +331,17 @@ type Tokens struct {
 	Output        *int64 `json:"output,omitempty"`
 	CacheRead     *int64 `json:"cache_read,omitempty"`
 	CacheCreation *int64 `json:"cache_creation,omitempty"`
+	// Reasoning is the part of Output that the model spent on reasoning.
+	Reasoning *int64 `json:"reasoning,omitempty" doc:"Part of output that was reasoning."`
 }
 
-// Fields returns pointers to the four counts, for summing.
-func (t *Tokens) Fields() [4]**int64 {
-	return [4]**int64{&t.Input, &t.Output, &t.CacheRead, &t.CacheCreation}
+// Fields returns pointers to the counts, for summing.
+func (t *Tokens) Fields() [5]**int64 {
+	return [5]**int64{&t.Input, &t.Output, &t.CacheRead, &t.CacheCreation, &t.Reasoning}
 }
 
 // TokenFields are the JSON names of the Tokens fields, in Fields order.
-var TokenFields = [4]string{"input", "output", "cache_read", "cache_creation"}
+var TokenFields = [5]string{"input", "output", "cache_read", "cache_creation", "reasoning"}
 
 // UsageTotal sums the token counts of the turns the gateway observed.
 type UsageTotal struct {
@@ -318,7 +350,7 @@ type UsageTotal struct {
 	// Partial lists the token counts that at least one reported turn did not include; their
 	// sums cover fewer turns than turns.reported. Turns without any counts are in
 	// turns.unreported instead.
-	Partial []string `json:"partial" enum:"input,output,cache_read,cache_creation"`
+	Partial []string `json:"partial" enum:"input,output,cache_read,cache_creation,reasoning"`
 }
 
 // UsageTurns counts the observed turns.
@@ -334,12 +366,17 @@ func (u *UsageTotal) Add(tokens *Tokens) {
 		return
 	}
 	u.Turns.Reported++
+	if tokens.Reasoning != nil && u.Tokens.Reasoning == nil && u.Turns.Reported > 1 {
+		u.markPartial("reasoning")
+	}
 	source := *tokens
 	targets, values := u.Tokens.Fields(), source.Fields()
 	for i, target := range targets {
 		value := *values[i]
 		if value == nil {
-			u.markPartial(TokenFields[i])
+			if target != &u.Tokens.Reasoning || *target != nil {
+				u.markPartial(TokenFields[i])
+			}
 			continue
 		}
 		sum := *value
@@ -352,6 +389,9 @@ func (u *UsageTotal) Add(tokens *Tokens) {
 
 // Merge folds another total into u.
 func (u *UsageTotal) Merge(other UsageTotal) {
+	if u.Turns.Reported > 0 && other.Turns.Reported > 0 && (u.Tokens.Reasoning == nil) != (other.Tokens.Reasoning == nil) {
+		u.markPartial("reasoning")
+	}
 	u.Turns.Reported += other.Turns.Reported
 	u.Turns.Unreported += other.Turns.Unreported
 	for _, field := range other.Partial {

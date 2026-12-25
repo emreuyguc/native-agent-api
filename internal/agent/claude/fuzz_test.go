@@ -39,7 +39,7 @@ func FuzzParseOptions(f *testing.F) {
 		if err != nil {
 			return
 		}
-		args := claude.Arguments(req, parsed, agent.SandboxCLI, claude.Files{EmptyMCP: "/tmp/mcp.json"})
+		args := claude.Arguments(req, parsed, agent.SandboxCLI, claude.Files{StatelessMCP: "/tmp/mcp.json"})
 		for i, arg := range args {
 			list, ok := variadic[arg]
 			if !ok {

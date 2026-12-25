@@ -1,5 +1,5 @@
 {
-  "version": "0.174.0",
+  "version": "0.179.0",
   "protocol": "app-server-v2-stdio",
   "client_requests": [
     "account/rateLimits/read",
@@ -21,12 +21,15 @@
   ],
   "server_requests": [
     "item/commandExecution/requestApproval",
-    "item/fileChange/requestApproval"
+    "item/fileChange/requestApproval",
+    "item/tool/call"
   ],
   "notifications": [
     "error",
     "item/completed",
     "item/started",
+    "rawResponse/completed",
+    "rawResponseItem/completed",
     "thread/tokenUsage/updated",
     "turn/completed",
     "turn/started"
@@ -39,5 +42,12 @@
     "login",
     "mcp",
     "resume"
+  ],
+  "experimental_fields": [
+    "thread/start.dynamicTools",
+    "thread/start.environments",
+    "thread/start.experimentalRawEvents",
+    "thread/start.isolatedDynamicTools",
+    "thread/start.selectedCapabilityRoots"
   ]
 }

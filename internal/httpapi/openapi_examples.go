@@ -44,8 +44,10 @@ func requestExamples() map[string][]requestExample {
 	return map[string][]requestExample{
 		"openaiChat": chat, "openaiWorkspaceChat": chat,
 		"openaiResponse": response, "openaiWorkspaceResponse": response,
-		"startLogin":      logins,
-		"submitLoginCode": one("Code from the sign-in page", map[string]any{"code": "<code shown by the sign-in page>"}),
+		"compactResponse":    one(modelNote, map[string]any{"model": "sonnet", "input": []any{map[string]any{"role": "user", "content": "We agreed to launch on Tuesday."}}}),
+		"createConversation": one("Create an empty or seeded conversation", map[string]any{"metadata": map[string]any{"topic": "demo"}}),
+		"startLogin":         logins,
+		"submitLoginCode":    one("Code from the sign-in page", map[string]any{"code": "<code shown by the sign-in page>"}),
 		"ask": one(modelNote, map[string]any{
 			"prompt": "Explain HTTP/2 in one sentence.", "model": claudeModel,
 		}),

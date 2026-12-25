@@ -39,10 +39,10 @@ SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 # The Claude Code release the adapter is tested against, with the SHA-256 of each platform's
 # binary. Update all three together with TestedVersion in internal/agent/claude.
 RUN set -eu; \
-    cli_version=2.1.337; \
+    cli_version=2.1.358; \
     case "$TARGETARCH" in \
-        arm64) platform="linux-arm64-musl"; checksum=7ba572ed08c0ff12023ac1e21a5f774b2a6b07b092594514b7e6ba03c53b017d ;; \
-        amd64) platform="linux-x64-musl"; checksum=cd423eaa2cbb6d52e20439213bb2c8828676bd4caad652f824b8b931f157470e ;; \
+        arm64) platform="linux-arm64-musl"; checksum=a2230d0f55f27861ab333ed08f6ca78b995e67e7834e4de0f19c07c3f909ae96 ;; \
+        amd64) platform="linux-x64-musl"; checksum=ef4c574a90b1cfe128cd39f4a607567fad10312e130db64057e9a60ed3c4c3ac ;; \
         *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     wget -q "https://downloads.claude.ai/claude-code-releases/${cli_version}/${platform}/claude" -O claude; \

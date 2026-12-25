@@ -181,7 +181,7 @@ func TestArguments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			joined := strings.Join(claude.Arguments(req, options, agent.SandboxExternal, claude.Files{EmptyMCP: "/tmp/mcp.json", ClientMCP: "/tmp/client.json"}), " ")
+			joined := strings.Join(claude.Arguments(req, options, agent.SandboxExternal, claude.Files{StatelessMCP: "/tmp/mcp.json", ClientMCP: "/tmp/client.json"}), " ")
 			for _, want := range tc.contains {
 				if !strings.Contains(joined, want) {
 					t.Errorf("missing %q in %s", want, joined)
@@ -276,7 +276,7 @@ func TestSettingsKeepGatewayPolicy(t *testing.T) {
 func TestEnvironmentDoesNotInheritGatewaySecrets(t *testing.T) {
 	t.Setenv("NATIVE_AGENT_TOKEN", "must-not-reach-child")
 
-	env := claude.RunEnvironment(claude.Options{HomeDir: "/home/x", ProfileDir: "/srv/profile"}, claude.RequestOptions{MaxOutputTokens: 512, FileCheckpointing: "on"})
+	env := claude.RunEnvironment(claude.Options{HomeDir: "/home/x", ProfileDir: "/srv/profile"}, agent.Request{}, claude.RequestOptions{MaxOutputTokens: 512, FileCheckpointing: "on"})
 	if !slices.Contains(env, "CLAUDE_CONFIG_DIR=/srv/profile") {
 		t.Fatalf("custom profile not exported: %v", env)
 	}

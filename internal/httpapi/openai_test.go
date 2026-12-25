@@ -126,8 +126,7 @@ func TestOpenAIChatCompletion(t *testing.T) {
 	}
 	got := fake.LastRequest()
 	if !got.Stateless() || got.SystemPrompt != "Be brief." || got.Effort != "" ||
-		!strings.Contains(got.Prompt, `[{"content":"Hi <b>","role":"user"},{"content":"Hello","role":"assistant"}]`) ||
-		!strings.HasSuffix(got.Prompt, "\nWhich\ncolor?") {
+		len(got.Input) != 3 || got.Input[0].Parts[0].Text != "Hi <b>" || got.Input[1].Role != "assistant" || got.Input[1].Parts[0].Text != "Hello" || len(got.Input[2].Parts) != 2 || got.Input[2].Parts[1].Text != "color?" || got.Prompt != "" {
 		t.Fatalf("request: %+v", got)
 	}
 }
@@ -332,7 +331,7 @@ func TestOpenAIRejectsWhatItCannotHonor(t *testing.T) {
 	const user = `"model":"sonnet","messages":[{"role":"user","content":"hi"}]`
 	for _, tc := range []struct{ name, path, body, param, code string }{
 		{"tools", "chat/completions", `{` + user + `,"tools":[{"type":"function"}]}`, "tools", "unsupported_parameter"},
-		{"functions", "chat/completions", `{` + user + `,"functions":[{}]}`, "functions", "unsupported_parameter"},
+		{"functions", "chat/completions", `{` + user + `,"functions":[{}],"tools":[{"type":"function"}]}`, "functions", "invalid_request"},
 		{"n", "chat/completions", `{` + user + `,"n":2}`, "n", "unsupported_parameter"},
 		{"logprobs", "chat/completions", `{` + user + `,"logprobs":true}`, "logprobs", "unsupported_parameter"},
 		{"audio", "chat/completions", `{` + user + `,"audio":{}}`, "audio", "unsupported_parameter"},
@@ -347,11 +346,11 @@ func TestOpenAIRejectsWhatItCannotHonor(t *testing.T) {
 		{"effort", "chat/completions", `{` + user + `,"reasoning_effort":"huge"}`, "", "invalid_request"},
 		{"wrong type", "chat/completions", `{` + user + `,"stream":"yes"}`, "stream", "invalid_request"},
 		{"not an object", "chat/completions", `[]`, "", "invalid_request"},
-		{"background", "responses", `{"model":"sonnet","input":"hi","background":true}`, "background", "unsupported_parameter"},
-		{"conversation", "responses", `{"model":"sonnet","input":"hi","conversation":"c"}`, "conversation", "unsupported_parameter"},
+		{"background", "responses", `{"model":"sonnet","input":"hi","background":"yes"}`, "background", "invalid_request"},
+		{"conversation", "responses", `{"model":"sonnet","input":"hi","conversation":"c"}`, "conversation", "invalid_request"},
 		{"prompt", "responses", `{"model":"sonnet","input":"hi","prompt":{"id":"p"}}`, "prompt", "unsupported_parameter"},
 		{"input item", "responses", `{"model":"sonnet","input":[{"type":"item_reference","id":"x"}]}`, "input", "unsupported_parameter"},
-		{"stateless previous", "responses", `{"model":"sonnet","input":"hi","previous_response_id":"resp_x"}`, "previous_response_id", "unsupported_parameter"},
+		{"stateless previous", "responses", `{"model":"sonnet","input":"hi","previous_response_id":"resp_x"}`, "previous_response_id", "previous_response_not_found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -78,3 +78,24 @@ All logging variables shown in `.env.example` are required and validated at star
 
 Body logging may contain prompts and answers. Known credentials are redacted, but body logging
 should remain disabled unless it is needed for diagnosis.
+
+## Webhooks
+
+| Variable | Purpose |
+|---|---|
+| `NATIVE_AGENT_WEBHOOK_URL` | HTTPS endpoint for signed background response events, without credentials or a fragment |
+| `NATIVE_AGENT_WEBHOOK_SECRET` | Signing secret in Standard Webhooks format (`whsec_` plus at least 32 base64-encoded bytes) |
+
+Both variables must be present in the environment. Leave both empty to disable webhook delivery.
+See [OpenAI webhooks](openai.md#webhooks).
+
+## OpenAI compatibility
+
+| Variable | Purpose |
+|---|---|
+| `NATIVE_AGENT_OPENAI_COMPAT` | Empty or `off` (strict native), or `emulate` (`/responses/compact`, `json_object`, Codex `tool_choice` directive/retry, stateless `n` up to 4) |
+| `NATIVE_AGENT_OPENAI_REMOTE_MEDIA` | Empty or `off` (inline data URLs only), or `public_https` (SSRF-hardened HTTPS pre-fetcher for `input_image` and `input_file` URLs) |
+| `NATIVE_AGENT_OPENAI_PROMPT_DIR` | Optional absolute directory of local `<id>.md` or `<id>/SKILL.md` templates for `prompt: {id, variables}` |
+
+All three variables must be present in the environment. Leave them empty for strict native mode.
+See [OpenAI opt-in compatibility mode](openai.md#opt-in-compatibility-mode).

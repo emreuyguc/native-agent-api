@@ -36,9 +36,11 @@ var Descriptor = agent.Info{
 	Binary:   Binary,
 	Capabilities: []agent.Capability{
 		agent.CapabilityAuth,
+		agent.CapabilityClientTools,
 		agent.CapabilityCustomAgents,
 		agent.CapabilityDebugOutput,
 		agent.CapabilityDiagnostics,
+		agent.CapabilityDocumentInput,
 		agent.CapabilityFileCheckpointing,
 		agent.CapabilityFileInputs,
 		agent.CapabilityHooks,
@@ -46,9 +48,11 @@ var Descriptor = agent.Info{
 		agent.CapabilityMCP,
 		agent.CapabilityModels,
 		agent.CapabilityNativeControl,
+		agent.CapabilityNativeToolChoice,
 		agent.CapabilityPartialMessages,
 		agent.CapabilityPermissions,
 		agent.CapabilityPlugins,
+		agent.CapabilitySampling,
 		agent.CapabilitySessionFork,
 		agent.CapabilitySessions,
 		agent.CapabilitySkills,
@@ -57,7 +61,7 @@ var Descriptor = agent.Info{
 		agent.CapabilityTools,
 	},
 	LoginMethods:  []string{LoginClaudeAI, LoginConsole},
-	TestedVersion: "2.1.337",
+	TestedVersion: "2.1.358",
 	Docs:          "docs/agents/claude-code.md",
 }
 
@@ -133,6 +137,9 @@ func (*Agent) Name() string { return Name }
 
 // Validate implements agent.Agent.
 func (*Agent) Validate(req *agent.Request) error {
+	if req.EncryptedReasoning {
+		return agent.Invalid("Claude does not return encrypted reasoning. Use stored item references.")
+	}
 	if _, err := ParseOptions(req); err != nil {
 		return err
 	}

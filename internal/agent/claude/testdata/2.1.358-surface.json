@@ -1,5 +1,5 @@
 {
-  "version": "2.1.337",
+  "version": "2.1.358",
   "normalization": "Canonical long option names; aliases are collapsed, command aliases are split, and option details are recorded for API-used subcommands while native-management trees are classified at their root.",
   "root_options": {
     "api": [
@@ -16,14 +16,14 @@
       "--version"
     ],
     "native_only": [
-      "--ax-screen-reader", "--background", "--chrome", "--cloud", "--continue",
+      "--allow-account-switch", "--ax-screen-reader", "--background", "--chrome", "--cloud", "--continue",
       "--dangerously-skip-permissions", "--desktop", "--environment", "--from-pr", "--help",
       "--ide", "--no-chrome", "--remote-control", "--remote-control-session-name-prefix",
       "--teleport", "--tmux", "--worktree"
     ],
     "gateway_policy": ["--debug-file"]
   },
-  "hidden_options_used_by_adapter": ["--append-system-prompt-file", "--max-turns", "--permission-prompt-tool", "--system-prompt-file"],
+  "hidden_options_used_by_adapter": ["--append-system-prompt-file", "--max-turns", "--permission-prompt-tool", "--system-prompt-file", "--thinking-display"],
   "root_commands": {
     "api": ["auth", "doctor"],
     "native_management": [
