@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -19,6 +20,8 @@ import (
 
 func environ(pairs ...string) map[string]string {
 	values := map[string]string{
+		"NATIVE_AGENT_WEBHOOK_URL": "", "NATIVE_AGENT_WEBHOOK_SECRET": "",
+		"NATIVE_AGENT_OPENAI_COMPAT": "", "NATIVE_AGENT_OPENAI_REMOTE_MEDIA": "", "NATIVE_AGENT_OPENAI_PROMPT_DIR": "",
 		"HOME":                                 "/home/me",
 		"USER":                                 "me",
 		"PATH":                                 "/usr/local/bin:/usr/bin:/bin",
@@ -178,6 +181,16 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{name: "bad log level", env: environ("NATIVE_AGENT_LOG_LEVEL", "loud"), want: "LogLevel"},
 		{name: "bad bool", env: environ("NATIVE_AGENT_LOG_BODIES", "maybe"), want: "LogBodies"},
 		{name: "relative data dir", env: environ("NATIVE_AGENT_DATA_DIR", "data"), want: "DATA_DIR must be an absolute path"},
+		{name: "webhook http url", env: environ("NATIVE_AGENT_WEBHOOK_URL", "http://example.com/hook", "NATIVE_AGENT_WEBHOOK_SECRET", "whsec_"+base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))), want: "HTTPS endpoint"},
+		{name: "webhook url userinfo", env: environ("NATIVE_AGENT_WEBHOOK_URL", "https://user@example.com/hook", "NATIVE_AGENT_WEBHOOK_SECRET", "whsec_"+base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))), want: "HTTPS endpoint"},
+		{name: "webhook url fragment", env: environ("NATIVE_AGENT_WEBHOOK_URL", "https://example.com/hook#frag", "NATIVE_AGENT_WEBHOOK_SECRET", "whsec_"+base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))), want: "HTTPS endpoint"},
+		{name: "webhook url without secret", env: environ("NATIVE_AGENT_WEBHOOK_URL", "https://example.com/hook"), want: "WEBHOOK_SECRET"},
+		{name: "webhook secret without url", env: environ("NATIVE_AGENT_WEBHOOK_SECRET", "whsec_"+base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))), want: "HTTPS endpoint"},
+		{name: "webhook secret missing prefix", env: environ("NATIVE_AGENT_WEBHOOK_URL", "https://example.com/hook", "NATIVE_AGENT_WEBHOOK_SECRET", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))), want: "whsec_"},
+		{name: "webhook secret too short", env: environ("NATIVE_AGENT_WEBHOOK_URL", "https://example.com/hook", "NATIVE_AGENT_WEBHOOK_SECRET", "whsec_"+base64.StdEncoding.EncodeToString([]byte("short"))), want: "32"},
+		{name: "bad openai compat", env: environ("NATIVE_AGENT_OPENAI_COMPAT", "yes"), want: "OPENAI_COMPAT"},
+		{name: "bad openai remote media", env: environ("NATIVE_AGENT_OPENAI_REMOTE_MEDIA", "any"), want: "OPENAI_REMOTE_MEDIA"},
+		{name: "relative openai prompt dir", env: environ("NATIVE_AGENT_OPENAI_PROMPT_DIR", "prompts"), want: "OPENAI_PROMPT_DIR"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -271,5 +284,35 @@ func TestProxyVariablesPassOnlyWhenSet(t *testing.T) {
 	}
 	if want := []string{"HTTPS_PROXY=http://egress:8888", "no_proxy=localhost"}; !slices.Equal(got.ProxyEnv, want) {
 		t.Fatalf("ProxyEnv = %v, want %v", got.ProxyEnv, want)
+	}
+}
+
+func TestLoadValidWebhook(t *testing.T) {
+	t.Parallel()
+	secret := strings.Repeat("k", 32)
+	cfg, err := config.Load(environ(
+		"NATIVE_AGENT_WEBHOOK_URL", "https://hooks.example.com/openai",
+		"NATIVE_AGENT_WEBHOOK_SECRET", "whsec_"+base64.StdEncoding.EncodeToString([]byte(secret)),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WebhookURL != "https://hooks.example.com/openai" || string(cfg.WebhookSecret) != secret {
+		t.Fatalf("unexpected webhook config: url=%q secretLen=%d", cfg.WebhookURL, len(cfg.WebhookSecret))
+	}
+}
+
+func TestLoadOpenAIOptions(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.Load(environ(
+		"NATIVE_AGENT_OPENAI_COMPAT", "emulate",
+		"NATIVE_AGENT_OPENAI_REMOTE_MEDIA", "public_https",
+		"NATIVE_AGENT_OPENAI_PROMPT_DIR", "/var/lib/prompts",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.OpenAICompat || !cfg.OpenAIRemoteMedia || cfg.OpenAIPromptDir != "/var/lib/prompts" {
+		t.Fatalf("unexpected openai config: %+v", cfg)
 	}
 }

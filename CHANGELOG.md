@@ -6,12 +6,27 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+Full OpenAI API support across Responses (HTTP, SSE, WebSocket), Chat Completions and Conversations,
+with client function tools, multimodal inputs, background webhooks and opt-in compatibility mode.
+Also upgrades Claude Code to 2.1.358 and Codex CLI to 0.179.0.
+
 ### Added
 
 - OpenAI-compatible API: `/openai/v1` and `/openai/workspaces/{workspace_id}/{permissions}/v1` serve
-  Chat Completions, Responses and the model list to existing OpenAI SDKs and tools. Request fields
-  without an equivalent in the CLI are named in the `X-Ignored-Parameters` response header. See
-  `docs/openai.md`.
+  Chat Completions (including legacy `functions`/`function_call`), Responses (HTTP, SSE and
+  WebSocket), Conversations (`/openai/v1/conversations`), client function tools, multi-turn history,
+  inline images, native Codex `input_audio`, text/code `input_file` and native Claude PDF documents,
+  workspace `store: false` ephemeral runs, native Claude sampling (`temperature`, `top_p`, `stop`),
+  `previous_response_id`, `item_reference`, response lifecycle routes (`GET`, `DELETE`, `/cancel`,
+  `/input_items`), background responses with Standard Webhooks delivery (`NATIVE_AGENT_WEBHOOK_URL`,
+  `NATIVE_AGENT_WEBHOOK_SECRET`), opt-in compatibility mode (`NATIVE_AGENT_OPENAI_COMPAT=emulate`
+  for `/responses/compact`, `json_object`, Codex `tool_choice` directive/retry, stateless `n` up to
+  4; `NATIVE_AGENT_OPENAI_REMOTE_MEDIA=public_https` for SSRF-hardened remote media fetch;
+  `NATIVE_AGENT_OPENAI_PROMPT_DIR` for local prompt templates; `X-Emulated-Parameters` header),
+  reasoning summaries, encrypted reasoning pass-through, and model lookup (`GET …/models/{model}`).
+  See `docs/openai.md`.
 - Releases: `checksums.txt.sigstore.json` holds the signed build provenance of the archives.
   `gh attestation verify <archive> --bundle checksums.txt.sigstore.json` checks it without the
   GitHub attestation API.
@@ -19,8 +34,16 @@ All notable changes to this project are documented here. The format is based on
 ### Changed
 
 - Releases: each image builds on a native amd64 or arm64 runner.
-- Docker: Claude Code 2.1.337 and Codex CLI 0.174.0 are the new tested and installed versions. The
+- Docker: Claude Code 2.1.358 and Codex CLI 0.179.0 are the new tested and installed versions. The
   base image is Alpine 3.24.4.
+- Configuration: `NATIVE_AGENT_WEBHOOK_URL`, `NATIVE_AGENT_WEBHOOK_SECRET`,
+  `NATIVE_AGENT_OPENAI_COMPAT`, `NATIVE_AGENT_OPENAI_REMOTE_MEDIA`, and
+  `NATIVE_AGENT_OPENAI_PROMPT_DIR` are required environment variables (leave empty for strict native
+  mode with webhooks disabled).
+- OpenAPI (`api-breaking`): `usage.partial` adds `reasoning` when reasoning tokens are reported on
+  some turns; OpenAI Responses `output[]` items make `role` and `content` optional for `reasoning`
+  and `function_call` items; Responses `tool_choice` accepts both strings and named-tool objects;
+  Chat Completions `messages[].tool_calls[]` uses the typed function-call object schema.
 
 ### Fixed
 
@@ -138,7 +161,8 @@ First public release.
   configuration.
 - Optional hardened Docker setup per agent, with resource limits and an egress-controlled variant.
 
-[Unreleased]: https://github.com/emreuyguc/native-agent-api/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/emreuyguc/native-agent-api/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/emreuyguc/native-agent-api/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/emreuyguc/native-agent-api/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/emreuyguc/native-agent-api/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/emreuyguc/native-agent-api/releases/tag/v0.1.0

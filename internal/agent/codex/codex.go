@@ -20,7 +20,7 @@ import (
 const (
 	Name    = "codex"
 	Binary  = "codex"
-	version = "0.174.0"
+	version = "0.179.0"
 
 	maxErrorMessage = 2_000
 )
@@ -31,7 +31,9 @@ var Descriptor = agent.Info{
 	Provider: "OpenAI",
 	Binary:   Binary,
 	Capabilities: []agent.Capability{
+		agent.CapabilityAudioInput,
 		agent.CapabilityAuth,
+		agent.CapabilityClientTools,
 		agent.CapabilityCustomAgents,
 		agent.CapabilityDiagnostics,
 		agent.CapabilityHooks,

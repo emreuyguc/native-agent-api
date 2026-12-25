@@ -521,3 +521,25 @@ func TestLingeringAgentIsStoppedAfterItsAnswer(t *testing.T) {
 		t.Fatal("slot not released")
 	}
 }
+
+func TestResponseRetention(t *testing.T) {
+	t.Parallel()
+	manager := newManager(t)
+	started := manager.Start(options(func(_ context.Context, s *agenttest.Session) error {
+		return errors.Join(s.StartTurn(), s.Output(agent.Event{Type: "answer", Text: "hi", Phase: "final_answer"}), s.Finish("hi", false))
+	}))
+	started.SetResponse("resp_" + started.ID())
+	wait(t, started)
+	found, err := manager.Get(started.ID())
+	if err != nil || found.Response() != "resp_"+started.ID() {
+		t.Fatalf("response not retained: %v", err)
+	}
+	events := collect(t, started, 0)
+	if !slices.ContainsFunc(events, func(e run.Event) bool { return e.Text == "hi" && e.Details != nil && e.Details.Phase == "final_answer" }) {
+		t.Fatal("lost assistant phase")
+	}
+	manager.Forget(started)
+	if _, err := manager.Get(started.ID()); !errors.Is(err, run.ErrNotFound) {
+		t.Fatal("deleted response remains accessible")
+	}
+}

@@ -26,6 +26,11 @@ explains behavior and policy.
 | OpenAI format: `instructions` in a workspace | Temporary `--append-system-prompt-file` with `--system-prompt-snapshot off`, so each run uses its own text |
 | OpenAI format: no effort | No `--effort` |
 | OpenAI format: `deny` | `--permission-mode manual`; the gateway denies each prompt |
+| OpenAI format: `reasoning.summary` | `--thinking-display summarized` |
+| OpenAI format: `tools`, `tool_choice`, `temperature`, `top_p`, `stop` | In-process SDK MCP server (`client`) with `CLAUDE_AGENT_SDK_MCP_NO_PREFIX=1`, `--allowed-tools mcp__client`, and `CLAUDE_CODE_EXTRA_BODY` for `tool_choice` (`any`, named `tool`, `disable_parallel_tool_use`), `temperature`, `top_p` and `stop_sequences` |
+| OpenAI format: `store: false` in a workspace | `--no-session-persistence` without gateway session storage |
+| OpenAI format: `input_file` (PDF) | Native Anthropic `document` base64 content block |
+| OpenAI format: `truncation: "disabled"` | `DISABLE_AUTO_COMPACT=1` |
 | `output.schema` | `--json-schema` |
 | `?partial=true` on a stream | Always `--include-partial-messages`; the reader chooses whether to receive them |
 | `tools.permissions` | Bypass, or permission prompts answered by the client |
@@ -94,7 +99,10 @@ Existing files keep working; the agent only cannot create or change them.
 
 - Workspace runs keep native tools, skills, slash commands, hooks, MCP servers, plugins,
   subagents, project instructions, auto-memory and persisted sessions.
-- Asks without a workspace disable tools, MCP, setting sources and session persistence.
+- Asks without a workspace disable built-in tools, setting sources and session persistence
+  (`--restricted`, `--tools ""`, `--strict-mcp-config`). In `/openai/v1`, conversation history is
+  written as stdin lines and client function tools use an in-process SDK MCP server with no extra
+  process or port.
 - File tools stay inside the working directories; browser integration and automatic updates are
   off; the CLI does not inherit the server environment.
 - `CLAUDE_CODE_SKIP_PROMPT_HISTORY` is not set, because it breaks session resume.

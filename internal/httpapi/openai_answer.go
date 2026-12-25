@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/emreuyguc/native-agent-api/internal/agent"
+
 	"github.com/emreuyguc/native-agent-api/internal/run"
 )
 
@@ -29,6 +31,12 @@ type answerReader struct {
 }
 
 func (a *answerReader) event(event run.Event) error {
+	if writer, ok := a.sink.(*responseWriter); ok && event.Details != nil {
+		for _, reason := range event.Details.Reasoning {
+			writer.reasoning(reason)
+		}
+		writer.phase = event.Details.Phase
+	}
 	if event.Text == "" || a.structured {
 		return nil
 	}
@@ -53,7 +61,7 @@ func (a *answerReader) event(event run.Event) error {
 // finish ends the answer of a successful run. A turn without messages, such as a native slash
 // command, still has a result text.
 func (a *answerReader) finish(result string) error {
-	if !a.open && a.messages == 0 {
+	if !a.open && a.messages == 0 && result != "" {
 		if err := a.write(result); err != nil {
 			return err
 		}
@@ -123,11 +131,12 @@ func openAITokens(snapshot run.Snapshot) (input, cached, output int64, ok bool) 
 
 // chatWriter writes a chat completion, streamed or whole.
 type chatWriter struct {
-	id, model    string
-	created      int64
-	includeUsage bool
-	stream       *sseStream
-	messages     int
+	id, model       string
+	created         int64
+	includeUsage    bool
+	legacyFunctions bool
+	stream          *sseStream
+	messages        int
 }
 
 func (c *chatWriter) usage(snapshot run.Snapshot) *chatUsage {
@@ -143,14 +152,26 @@ func (c *chatWriter) usage(snapshot run.Snapshot) *chatUsage {
 }
 
 func (c *chatWriter) whole(snapshot run.Snapshot, messages []string) any {
+	choice := c.buildChoice(0, snapshot, messages)
 	return chatCompletion{
 		ID: c.id, Object: "chat.completion", Created: c.created, Model: c.model,
-		Choices: []chatChoice{{
-			Message:      chatMessage{Role: "assistant", Content: strings.Join(messages, "\n\n")},
-			FinishReason: "stop",
-		}},
-		Usage: c.usage(snapshot),
+		Choices: []chatChoice{choice},
+		Usage:   c.usage(snapshot),
 	}
+}
+
+func (c *chatWriter) buildChoice(index int, snapshot run.Snapshot, messages []string) chatChoice {
+	calls, finish := chatCalls(snapshot, false)
+	msg := chatMessage{Role: "assistant", Content: strings.Join(messages, "\n\n")}
+	if c.legacyFunctions && len(calls) > 0 {
+		fn := calls[0].Function
+		msg.FunctionCall = &fn
+		finish = "function_call"
+	} else {
+		msg.ToolCalls = calls
+	}
+
+	return chatChoice{Index: index, Message: msg, FinishReason: finish}
 }
 
 func (c *chatWriter) send(value any) error {
@@ -195,7 +216,18 @@ func (c *chatWriter) delta(text string) error { return c.chunk(chatDelta{Content
 func (*chatWriter) end(string) error          { return nil }
 
 func (c *chatWriter) complete(snapshot run.Snapshot) error {
-	stop := "stop"
+	calls, stop := chatCalls(snapshot, true)
+	if len(calls) > 0 {
+		if c.legacyFunctions {
+			fn := calls[0].Function
+			if err := c.chunk(chatDelta{FunctionCall: &fn}, nil); err != nil {
+				return err
+			}
+			stop = "function_call"
+		} else if err := c.chunk(chatDelta{ToolCalls: calls}, nil); err != nil {
+			return err
+		}
+	}
 	if err := c.chunk(chatDelta{}, &stop); err != nil {
 		return err
 	}
@@ -216,9 +248,11 @@ func (c *chatWriter) fail(failure *openAIError) error { return c.send(failure) }
 
 // responseWriter writes a response object, streamed or whole.
 type responseWriter struct {
-	response responseObject
-	stream   *sseStream
-	sequence int
+	response  responseObject
+	record    *responseRecord
+	phase     string
+	encrypted bool
+	sequence  int
 }
 
 func (r *responseWriter) finished(snapshot run.Snapshot, status string) responseObject {
@@ -235,27 +269,23 @@ func (r *responseWriter) finished(snapshot run.Snapshot, status string) response
 		}
 	}
 
+	if response.Usage != nil && snapshot.Result.Tokens.Reasoning != nil {
+		response.Usage.OutputTokensDetails.ReasoningTokens = *snapshot.Result.Tokens.Reasoning
+	}
 	return response
 }
 
 // message is the output item of the next message.
 func (r *responseWriter) message(status string, content ...responsePart) responseMessage {
+	parts := append([]responsePart{}, content...)
 	return responseMessage{
 		ID:   fmt.Sprintf("msg_%s_%d", strings.TrimPrefix(r.response.ID, openAIResponsePrefix), len(r.response.Output)),
-		Type: "message", Status: status, Role: "assistant", Content: append([]responsePart{}, content...),
+		Type: "message", Status: status, Role: "assistant", Content: &parts, Phase: r.phase,
 	}
 }
 
 func outputText(text string) responsePart {
 	return responsePart{Type: "output_text", Text: text, Annotations: []struct{}{}, Logprobs: []struct{}{}}
-}
-
-func (r *responseWriter) whole(snapshot run.Snapshot, messages []string) any {
-	for _, text := range messages {
-		r.response.Output = append(r.response.Output, r.message("completed", outputText(text)))
-	}
-
-	return r.finished(snapshot, "completed")
 }
 
 func (r *responseWriter) send(kind string, fields map[string]any) error {
@@ -265,9 +295,8 @@ func (r *responseWriter) send(kind string, fields map[string]any) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(r.stream.w, "event: %s\ndata: %s\n\n", kind, data)
-
-	return err
+	r.record.publish(kind, data)
+	return nil
 }
 
 // sendPart sends an event about the text part of the message in progress.
@@ -277,8 +306,7 @@ func (r *responseWriter) sendPart(kind string, fields map[string]any) error {
 	return r.send(kind, fields)
 }
 
-func (r *responseWriter) start(stream *sseStream) error {
-	r.stream = stream
+func (r *responseWriter) start() error {
 	if err := r.send("response.created", map[string]any{"response": r.response}); err != nil {
 		return err
 	}
@@ -309,18 +337,75 @@ func (r *responseWriter) end(text string) error {
 	}
 	item := r.message("completed", outputText(text))
 	index := len(r.response.Output)
+	item.native = &agent.Item{Role: agent.RoleAssistant, Phase: r.phase, Parts: []agent.Part{{Text: text}}}
+	r.phase = ""
 	r.response.Output = append(r.response.Output, item)
 
 	return r.send("response.output_item.done", map[string]any{"output_index": index, "item": item})
 }
 
-func (r *responseWriter) complete(snapshot run.Snapshot) error {
-	return r.send("response.completed", map[string]any{"response": r.finished(snapshot, "completed")})
+func chatCalls(snapshot run.Snapshot, stream bool) ([]chatCall, string) {
+	if snapshot.Result == nil || len(snapshot.Result.ToolCalls) == 0 {
+		return nil, "stop"
+	}
+	var calls []chatCall
+	for i, c := range snapshot.Result.ToolCalls {
+		call := chatCall{ID: c.ID, Type: "function", Function: chatFunction{Name: c.Name, Arguments: c.Arguments}}
+		if stream {
+			call.Index = &i
+		}
+		calls = append(calls, call)
+	}
+	return calls, "tool_calls"
 }
 
-func (r *responseWriter) fail(failure *openAIError) error {
-	response := r.response
-	response.Status, response.Error = "failed", &responseError{Code: "server_error", Message: failure.Body.Message}
+func (r *responseWriter) itemID(prefix string) string {
+	return fmt.Sprintf("%s_%s_%d", prefix, strings.TrimPrefix(r.response.ID, openAIResponsePrefix), len(r.response.Output))
+}
 
-	return r.send("response.failed", map[string]any{"response": response})
+func (r *responseWriter) reasoning(value agent.Reasoning) {
+	parts := []summaryPart{}
+	item := responseMessage{ID: r.itemID("rs"), Type: "reasoning", Status: "in_progress", Summary: &parts, native: &agent.Item{Kind: agent.ItemReasoning, Reasoning: value}}
+	index := len(r.response.Output)
+	_ = r.send("response.output_item.added", map[string]any{"output_index": index, "item": item})
+	if r.response.Reasoning.Summary != nil {
+		for i, text := range value.Summary {
+			part := summaryPart{Type: "summary_text"}
+			fields := map[string]any{"output_index": index, "item_id": item.ID, "summary_index": i, "part": part}
+			_ = r.send("response.reasoning_summary_part.added", fields)
+			delete(fields, "part")
+			fields["delta"] = text
+			_ = r.send("response.reasoning_summary_text.delta", fields)
+			delete(fields, "delta")
+			fields["text"] = text
+			_ = r.send("response.reasoning_summary_text.done", fields)
+			delete(fields, "text")
+			part.Text = text
+			fields["part"] = part
+			_ = r.send("response.reasoning_summary_part.done", fields)
+			parts = append(parts, part)
+		}
+	}
+	if r.encrypted {
+		var native struct {
+			Encrypted string `json:"encrypted_content"`
+		}
+		_ = json.Unmarshal(value.Native, &native)
+		item.Encrypted = native.Encrypted
+	}
+	item.Status = "completed"
+	r.response.Output = append(r.response.Output, item)
+	_ = r.send("response.output_item.done", map[string]any{"output_index": index, "item": item})
+}
+
+func (r *responseWriter) function(call agent.ToolCall) {
+	empty := ""
+	item := responseMessage{ID: r.itemID("fc"), Type: "function_call", Status: "in_progress", Name: call.Name, CallID: call.ID, Arguments: &empty, native: &agent.Item{Kind: agent.ItemToolCall, Call: call}}
+	index := len(r.response.Output)
+	_ = r.send("response.output_item.added", map[string]any{"output_index": index, "item": item})
+	_ = r.send("response.function_call_arguments.delta", map[string]any{"output_index": index, "item_id": item.ID, "delta": call.Arguments})
+	_ = r.send("response.function_call_arguments.done", map[string]any{"output_index": index, "item_id": item.ID, "arguments": call.Arguments, "name": call.Name})
+	item.Status, item.Arguments = "completed", &call.Arguments
+	r.response.Output = append(r.response.Output, item)
+	_ = r.send("response.output_item.done", map[string]any{"output_index": index, "item": item})
 }

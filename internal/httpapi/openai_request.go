@@ -159,23 +159,15 @@ func ignoredHeader(names []string) string {
 	return strings.Join(names[:min(len(names), maxIgnoredNames)], ", ")
 }
 
-func (r *openAIRejected) validate() error {
-	if len(r.Tools) > 0 {
-		return openAIUnsupported("tools", "tools are not supported: the agent uses its own tools, in a workspace")
-	}
-
-	return nil
-}
-
-func (r *chatCompletionRequest) validate() error {
-	if err := r.openAIRejected.validate(); err != nil {
-		return err
-	}
+func (r *chatCompletionRequest) validate(compat bool) error {
 	switch {
-	case len(r.Functions) > 0:
-		return openAIUnsupported("functions", "functions are not supported: the agent uses its own tools, in a workspace")
-	case r.N != nil && *r.N != 1:
-		return openAIUnsupported("n", "n must be 1")
+	case len(r.Functions) > 0 && len(r.Tools) > 0:
+		return openAIInvalid("functions", "do not combine functions with tools")
+	case r.N != nil && (*r.N < 1 || (!compat && *r.N != 1) || (compat && *r.N > maxChatChoices)):
+		if !compat {
+			return openAIUnsupported("n", "n must be 1 (or 1..4 with NATIVE_AGENT_OPENAI_COMPAT=emulate)")
+		}
+		return openAIInvalid("n", fmt.Sprintf("n must be between 1 and %d", maxChatChoices))
 	case r.Logprobs:
 		return openAIUnsupported("logprobs", "logprobs are not supported")
 	case present(r.Audio):
@@ -186,16 +178,11 @@ func (r *chatCompletionRequest) validate() error {
 }
 
 func (r *responseRequest) validate() error {
-	if err := r.openAIRejected.validate(); err != nil {
-		return err
-	}
 	switch {
-	case r.Background:
-		return openAIUnsupported("background", "background responses are not supported; use POST /v1/runs/start")
-	case present(r.Conversation):
-		return openAIUnsupported("conversation", "conversation is not supported; use previous_response_id")
-	case present(r.Prompt):
-		return openAIUnsupported("prompt", "prompt templates are not supported; send input")
+	case r.Truncation != "" && r.Truncation != "auto" && r.Truncation != "disabled":
+		return openAIInvalid("truncation", "expected auto or disabled")
+	case r.PreviousResponseID != "" && present(r.Conversation):
+		return openAIInvalid("conversation", "do not combine conversation with previous_response_id")
 	}
 
 	return nil
@@ -203,58 +190,28 @@ func (r *responseRequest) validate() error {
 
 func present(raw json.RawMessage) bool { return len(raw) > 0 && string(raw) != "null" }
 
-// outputSchema returns the JSON Schema the answer must follow, or nil for text.
-func (f *openAIFormat) outputSchema(param string) (map[string]any, error) {
+// outputSchema returns the JSON Schema the answer must follow, or jsonObject=true when the client
+// requested json_object and compatibility emulation is enabled.
+func (f *openAIFormat) outputSchema(param string, compat bool) (schema map[string]any, jsonObject bool, err error) {
 	if f == nil || f.Type == "text" {
-		return nil, nil //nolint:nilnil // No schema is a valid result.
+		return nil, false, nil
+	}
+	if f.Type == "json_object" {
+		if !compat {
+			return nil, false, openAIUnsupported(param, "format \"json_object\" requires NATIVE_AGENT_OPENAI_COMPAT=emulate or use json_schema")
+		}
+		return nil, true, nil
 	}
 	if f.Type != "json_schema" {
-		return nil, openAIUnsupported(param, fmt.Sprintf("format %q is not supported; use json_schema with a schema", f.Type))
+		return nil, false, openAIUnsupported(param, fmt.Sprintf("format %q is not supported; use json_schema with a schema", f.Type))
 	}
-	schema := f.Schema
+	schema = f.Schema
 	if f.JSONSchema != nil {
 		schema = f.JSONSchema.Schema
 	}
 	if schema == nil {
-		return nil, openAIInvalid(param, "json_schema needs a schema")
+		return nil, false, openAIInvalid(param, "json_schema needs a schema")
 	}
 
-	return schema, nil
-}
-
-// openAIPrompt turns a conversation into the one prompt a native CLI takes. System messages are
-// returned apart. Earlier messages go in front of the last one as JSON, so no message can imitate
-// the turns of another.
-func openAIPrompt(param string, messages []openAIMessage) (system, prompt string, err error) {
-	var instructions []string
-	turns := make([]map[string]string, 0, len(messages))
-	for _, message := range messages {
-		if len(message.ToolCalls) > 0 {
-			return "", "", openAIUnsupported(param, "messages with tool_calls are not supported")
-		}
-		switch message.Role {
-		case "system", "developer":
-			instructions = append(instructions, string(message.Content))
-		case "user", "assistant":
-			turns = append(turns, map[string]string{"role": message.Role, "content": string(message.Content)})
-		default:
-			return "", "", openAIUnsupported(param, fmt.Sprintf("message role %q is not supported", message.Role))
-		}
-	}
-	if len(turns) == 0 || turns[len(turns)-1]["role"] != "user" {
-		return "", "", openAIInvalid(param, "the last message must have the role user")
-	}
-	system, prompt = strings.Join(instructions, "\n\n"), turns[len(turns)-1]["content"]
-	if earlier := turns[:len(turns)-1]; len(earlier) > 0 {
-		var history strings.Builder
-		encoder := json.NewEncoder(&history)
-		encoder.SetEscapeHTML(false)
-		if err := encoder.Encode(earlier); err != nil {
-			return "", "", err
-		}
-		prompt = "Earlier messages of this conversation, as JSON:\n" + history.String() +
-			"\nThe user's next message, which you answer now:\n" + prompt
-	}
-
-	return system, prompt, nil
+	return schema, false, nil
 }

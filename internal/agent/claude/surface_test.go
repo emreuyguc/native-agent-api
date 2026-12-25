@@ -21,7 +21,7 @@ type helpSurface struct {
 
 func TestPinnedHelpSurfaceIsCompletelyClassified(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile("testdata/2.1.337-surface.json")
+	data, err := os.ReadFile("testdata/2.1.358-surface.json")
 	if err != nil {
 		t.Fatal(err)
 	}

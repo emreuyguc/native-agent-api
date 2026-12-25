@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -9,8 +10,8 @@ import (
 
 // Files are per-run files written by the adapter and referenced by arguments.
 type Files struct {
-	// EmptyMCP is an empty MCP config used to disable MCP servers for stateless runs.
-	EmptyMCP string
+	// StatelessMCP is the MCP config of a stateless run: empty, or only the client's tools.
+	StatelessMCP string
 	// ClientMCP holds options.mcp_config when set.
 	ClientMCP string
 }
@@ -36,6 +37,9 @@ func Arguments(r agent.Request, o RequestOptions, sandbox agent.SandboxMode, fil
 	if r.Effort != "" {
 		args = append(args, "--effort", r.Effort)
 	}
+	if r.ReasoningSummary != "" {
+		args = append(args, "--thinking-display", "summarized") // Claude has one form of summary.
+	}
 	if r.FreshSystemPrompt {
 		// By default the CLI records the first prompt and ignores the text of later runs.
 		args = append(args, "--system-prompt-snapshot", "off")
@@ -43,12 +47,15 @@ func Arguments(r agent.Request, o RequestOptions, sandbox agent.SandboxMode, fil
 	args = append(args, o.flags()...)
 
 	if r.Stateless() {
-		// Plain model call: no tools, no MCP, no settings and nothing persisted.
+		// Plain model call: no tools but the client's, no settings and nothing persisted.
+		if len(r.ClientTools) > 0 {
+			args = append(args, "--allowed-tools", "mcp__"+clientServer)
+		}
 		return append(args,
 			"--restricted",
 			"--tools", "",
 			"--strict-mcp-config",
-			"--mcp-config", files.EmptyMCP,
+			"--mcp-config", files.StatelessMCP,
 			"--setting-sources", "",
 			"--permission-mode", "dontAsk",
 			"--permission-prompts", "none",
@@ -56,12 +63,16 @@ func Arguments(r agent.Request, o RequestOptions, sandbox agent.SandboxMode, fil
 		)
 	}
 
-	switch r.SessionMode {
-	case agent.SessionNew:
+	switch {
+	case r.Ephemeral && r.SessionMode == agent.SessionFork:
+		args = append(args, "--resume", r.ForkFrom, "--fork-session", "--no-session-persistence")
+	case r.Ephemeral:
+		args = append(args, "--no-session-persistence")
+	case r.SessionMode == agent.SessionNew:
 		args = append(args, "--session-id", r.SessionID)
-	case agent.SessionResume:
+	case r.SessionMode == agent.SessionResume:
 		args = append(args, "--resume", r.SessionID)
-	case agent.SessionFork:
+	case r.SessionMode == agent.SessionFork:
 		args = append(args, "--resume", r.ForkFrom, "--fork-session", "--session-id", r.SessionID)
 	}
 
@@ -131,8 +142,41 @@ func Environment(opts Options) []string {
 }
 
 // RunEnvironment adds explicit per-request run settings.
-func RunEnvironment(opts Options, o RequestOptions) []string {
+func RunEnvironment(opts Options, r agent.Request, o RequestOptions) []string {
 	env := Environment(opts)
+	extraBody := map[string]any{}
+	if len(r.ClientTools) > 0 {
+		if r.RequireTool || r.SingleTool {
+			choice := map[string]any{"type": "auto"}
+			if r.RequireTool {
+				choice["type"] = "any"
+			}
+			if r.ToolName != "" {
+				choice["type"], choice["name"] = "tool", r.ToolName
+			}
+			if r.SingleTool {
+				choice["disable_parallel_tool_use"] = true
+			}
+			extraBody["tool_choice"] = choice
+		}
+		env = append(env, "CLAUDE_AGENT_SDK_MCP_NO_PREFIX=1") // The model sees the client's names.
+	}
+	if r.Temperature != nil {
+		extraBody["temperature"] = *r.Temperature
+	}
+	if r.TopP != nil {
+		extraBody["top_p"] = *r.TopP
+	}
+	if len(r.Stop) > 0 {
+		extraBody["stop_sequences"] = r.Stop
+	}
+	if len(extraBody) > 0 {
+		data, _ := json.Marshal(extraBody)
+		env = append(env, "CLAUDE_CODE_EXTRA_BODY="+string(data))
+	}
+	if len(r.Input) > 0 && !r.Truncate {
+		env = append(env, "DISABLE_AUTO_COMPACT=1") // A conversation that is too long fails instead.
+	}
 	if o.MaxOutputTokens > 0 {
 		env = append(env, fmt.Sprintf("CLAUDE_CODE_MAX_OUTPUT_TOKENS=%d", o.MaxOutputTokens))
 	}

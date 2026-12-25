@@ -131,13 +131,13 @@ func TestUsageTotalPartial(t *testing.T) {
 	t.Parallel()
 	one := int64(1)
 	total := agent.NewUsageTotal()
-	total.Add(&agent.Tokens{Input: &one, CacheCreation: &one, Output: &one, CacheRead: &one})
+	total.Add(&agent.Tokens{Input: &one, CacheCreation: &one, Output: &one, CacheRead: &one, Reasoning: &one})
 	total.Add(&agent.Tokens{Input: &one, Output: &one})
 	total.Add(nil)
 	other := agent.NewUsageTotal()
-	other.Add(&agent.Tokens{Output: &one, CacheRead: &one, CacheCreation: &one})
+	other.Add(&agent.Tokens{Output: &one, CacheRead: &one, CacheCreation: &one, Reasoning: &one})
 	total.Merge(other)
-	if !slices.Equal(total.Partial, []string{"input", "cache_read", "cache_creation"}) || total.Turns != (agent.UsageTurns{Reported: 3, Unreported: 1}) ||
+	if !slices.Equal(total.Partial, []string{"input", "cache_read", "cache_creation", "reasoning"}) || total.Turns != (agent.UsageTurns{Reported: 3, Unreported: 1}) ||
 		*total.Tokens.Input != 2 || *total.Tokens.Output != 3 {
 		t.Fatalf("total = %+v", total)
 	}

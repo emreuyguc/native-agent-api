@@ -68,8 +68,7 @@ type conversation struct {
 	maxOutputBytes int64
 	sandbox        agent.SandboxMode
 
-	next atomic.Int64
-
+	next     atomic.Int64
 	mu       sync.Mutex
 	closed   bool
 	err      error
@@ -83,6 +82,9 @@ type conversation struct {
 	tokens   *nativeTokens // The turn's model calls so far.
 	thread   *ThreadUsage
 	context  *agent.ContextUsage // After the turn's latest model call.
+
+	receiving bool // Only turn/started opens model output. Injected history also emits raw items.
+	calls     []agent.ToolCall
 }
 
 var (
@@ -128,9 +130,7 @@ func (a *Agent) Start(parent context.Context, req agent.Request, onEvent agent.E
 		request: req, options: options, waiters: make(map[string]chan rpcResult), pending: make(map[string]pendingRequest),
 	}
 	go c.consume(cmd, stdout, stderr)
-	if _, err := c.call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{
-		"name": "native_agent_api", "title": "Native Agent API", "version": "0",
-	}}); err != nil {
+	if err := c.initialize(ctx); err != nil {
 		return nil, fmt.Errorf("initialize codex app-server: %w", c.startFailed(err))
 	}
 	if err := c.notify("initialized", nil); err != nil {
@@ -144,15 +144,40 @@ func (a *Agent) Start(parent context.Context, req agent.Request, onEvent agent.E
 	if err := c.openThread(ctx); err != nil {
 		return nil, c.startFailed(err)
 	}
-	if err := c.startTurn(ctx, req.Prompt); err != nil {
+	input := []userInput{{Type: "text", Text: req.Prompt}}
+	switch {
+	case len(req.Input) > 0:
+		if input, err = c.giveHistory(ctx, req.Input); err != nil {
+			return nil, c.startFailed(err)
+		}
+	case len(req.PromptParts) > 0:
+		if input, err = turnInput(req.PromptParts); err != nil {
+			return nil, c.startFailed(err)
+		}
+	}
+	if err := c.startTurn(ctx, input); err != nil {
 		return nil, c.startFailed(err)
 	}
 
 	return c, nil
 }
 
-func (c *conversation) NativeSessionID() string {
+// initialize opens the protocol. A stateless run needs the experimental API, because only that can
+// remove the built-in tools.
+func (c *conversation) initialize(ctx context.Context) error {
+	params := map[string]any{"clientInfo": map[string]string{
+		"name": "native_agent_api", "title": "Native Agent API", "version": "0",
+	}}
 	if c.request.Stateless() {
+		params["capabilities"] = map[string]bool{"experimentalApi": true}
+	}
+	_, err := c.call(ctx, "initialize", params)
+
+	return err
+}
+
+func (c *conversation) NativeSessionID() string {
+	if c.request.Stateless() || c.request.Ephemeral {
 		return ""
 	}
 
@@ -172,12 +197,14 @@ func (c *conversation) openThread(ctx context.Context) error {
 	if c.request.SystemPrompt != "" {
 		params["baseInstructions"] = c.request.SystemPrompt
 	}
-	if c.request.Stateless() {
-		params["ephemeral"] = true
-	}
 	c.options.threadParams(params)
 	if c.request.AppendSystemPrompt != "" {
 		params["developerInstructions"] = c.request.AppendSystemPrompt
+	}
+	if c.request.Stateless() {
+		c.isolate(params)
+	} else if c.request.Ephemeral {
+		params["ephemeral"] = true
 	}
 	if c.request.HostApproval {
 		params["approvalsReviewer"] = "user"
@@ -188,8 +215,6 @@ func (c *conversation) openThread(ctx context.Context) error {
 		method, params["threadId"], params["excludeTurns"] = "thread/resume", c.request.NativeSessionID, true
 	case agent.SessionFork:
 		method, params["threadId"], params["excludeTurns"] = "thread/fork", c.request.NativeForkFrom, true
-	default:
-		params["ephemeral"] = c.request.Stateless()
 	}
 	result, err := c.call(ctx, method, params)
 	if err != nil {
@@ -199,9 +224,13 @@ func (c *conversation) openThread(ctx context.Context) error {
 		Thread struct {
 			ID string `json:"id"`
 		} `json:"thread"`
+		Isolated bool `json:"isolatedDynamicTools"`
 	}
 	if err := json.Unmarshal(result, &response); err != nil || response.Thread.ID == "" {
 		return errors.New("codex app-server returned no thread id")
+	}
+	if c.request.Stateless() && !response.Isolated {
+		return errNotIsolated
 	}
 	c.threadID = response.Thread.ID
 	// A resumed thread keeps the developerInstructions it started with and ignores new ones, so
@@ -260,10 +289,10 @@ func turnSandboxPolicy(req agent.Request, sandbox agent.SandboxMode) map[string]
 	}
 }
 
-func (c *conversation) startTurn(ctx context.Context, text string) error {
+func (c *conversation) startTurn(ctx context.Context, input []userInput) error {
 	params := map[string]any{
 		"threadId":      c.threadID,
-		"input":         []map[string]string{{"type": "text", "text": text}},
+		"input":         input,
 		"model":         c.request.Model,
 		"sandboxPolicy": turnSandboxPolicy(c.request, c.sandbox),
 	}
@@ -274,6 +303,9 @@ func (c *conversation) startTurn(ctx context.Context, text string) error {
 		params["outputSchema"] = c.request.OutputSchema
 	}
 	c.options.turnParams(params)
+	if c.request.ReasoningSummary != "" {
+		params["summary"] = c.request.ReasoningSummary
+	}
 	// Reset before the request: the turn's first notifications can be read before its response.
 	c.mu.Lock()
 	c.text.Reset()
@@ -309,7 +341,7 @@ func (c *conversation) Send(text string) error {
 		return agent.ErrInputClosed
 	}
 
-	return c.startTurn(c.ctx, text)
+	return c.startTurn(c.ctx, []userInput{{Type: "text", Text: text}})
 }
 
 func (c *conversation) Interrupt() error {
@@ -519,7 +551,10 @@ func (c *conversation) consume(cmd *exec.Cmd, stdout io.Reader, stderr *iox.Tail
 			c.cancel()
 			break
 		}
-		if err := c.handle(line); err != nil {
+		if err := c.handle(line); errors.Is(err, errStepDone) {
+			c.abort()
+			break
+		} else if err != nil {
 			c.setError(err)
 			c.cancel()
 			break
@@ -590,6 +625,10 @@ func (c *conversation) deliverResponse(message rpcMessage) error {
 }
 
 func (c *conversation) handleServerRequest(message rpcMessage, raw json.RawMessage) error {
+	if message.Method == "item/tool/call" && len(c.request.ClientTools) > 0 {
+		// A call can arrive before rawResponse/completed. Wait for the full batch.
+		return nil
+	}
 	id := "rpc:" + idKey(message.ID)
 	pending := pendingRequest{id: append(json.RawMessage(nil), message.ID...), method: message.Method}
 	c.mu.Lock()
@@ -640,6 +679,7 @@ func (c *conversation) handleNotification(message rpcMessage, raw json.RawMessag
 	switch message.Method {
 	case "turn/started":
 		event.TurnStarted = true
+		c.receiving = len(c.request.Input) > 0
 	case "item/agentMessage/delta":
 		var params struct {
 			ThreadID string `json:"threadId"`
@@ -648,16 +688,28 @@ func (c *conversation) handleNotification(message rpcMessage, raw json.RawMessag
 		_ = json.Unmarshal(message.Params, &params)
 		if c.mainThread(params.ThreadID) {
 			event.Text = params.Delta
+			c.mu.Lock()
+			c.text.WriteString(params.Delta)
+			c.mu.Unlock()
 		}
-		c.mu.Lock()
-		c.text.WriteString(params.Delta)
-		c.mu.Unlock()
 	case "thread/tokenUsage/updated":
 		c.captureUsage(message.Params)
+	case "rawResponseItem/completed":
+		if c.receiving {
+			event.Reasoning = c.rawItem(message.Params)
+		}
+	case "rawResponse/completed":
+		if c.receiving {
+			event.Result = c.modelStep(message.Params, raw)
+		}
 	case "item/started", "item/completed":
 		event.Observation = observation(message.Method, message.Params)
 		if message.Method == "item/completed" {
-			event.Text = c.messageText(message.Params)
+			event.Text, event.Phase = c.message(message.Params)
+		} else if len(c.request.Input) > 0 && compacts(message.Params) {
+			if !c.request.Truncate {
+				event.Result = tooLong(raw)
+			}
 		}
 	case "turn/completed":
 		result, err := c.completed(message.Params, raw)
@@ -665,17 +717,15 @@ func (c *conversation) handleNotification(message rpcMessage, raw json.RawMessag
 			return err
 		}
 		event.Result = result
-	case "error":
-		var params struct {
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(message.Params, &params)
-		if params.Message != "" {
-			return errors.New(params.Message)
-		}
+	}
+	if err := c.onEvent(event); err != nil {
+		return err
+	}
+	if event.Result != nil && len(c.request.Input) > 0 {
+		return errStepDone
 	}
 
-	return c.onEvent(event)
+	return nil
 }
 
 // mainThread reports whether a notification belongs to the run's own thread. Subagents work in
@@ -687,20 +737,21 @@ func (c *conversation) mainThread(id string) bool {
 	return id == "" || c.threadID == "" || id == c.threadID
 }
 
-// messageText is the text of a completed agentMessage item of the run's own thread.
-func (c *conversation) messageText(params json.RawMessage) string {
+// message is the text of a completed agentMessage item of the run's own thread, and its phase.
+func (c *conversation) message(params json.RawMessage) (text, phase string) {
 	var completed struct {
 		ThreadID string `json:"threadId"`
 		Item     struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+			Type  string `json:"type"`
+			Text  string `json:"text"`
+			Phase string `json:"phase"`
 		} `json:"item"`
 	}
 	if json.Unmarshal(params, &completed) != nil || completed.Item.Type != "agentMessage" || !c.mainThread(completed.ThreadID) {
-		return ""
+		return "", ""
 	}
-
-	return completed.Item.Text
+	text = completed.Item.Text
+	return text, completed.Item.Phase
 }
 
 // nativeTokens is a Codex token breakdown. Its inputTokens include the cached and cache-write
@@ -710,13 +761,14 @@ type nativeTokens struct {
 	Output      int64 `json:"outputTokens"`
 	CachedInput int64 `json:"cachedInputTokens"`
 	CacheWrite  int64 `json:"cacheWriteInputTokens"`
+	Reasoning   int64 `json:"reasoningOutputTokens"`
 }
 
 // common returns the gateway breakdown, whose input excludes cached and cache-write input as
 // Claude's does.
 func (t nativeTokens) common() agent.Tokens {
 	input := max(t.Input-t.CachedInput-t.CacheWrite, 0)
-	return agent.Tokens{Input: &input, Output: &t.Output, CacheRead: &t.CachedInput, CacheCreation: &t.CacheWrite}
+	return agent.Tokens{Input: &input, Output: &t.Output, CacheRead: &t.CachedInput, CacheCreation: &t.CacheWrite, Reasoning: &t.Reasoning}
 }
 
 func (t *nativeTokens) add(other nativeTokens) {
@@ -724,6 +776,7 @@ func (t *nativeTokens) add(other nativeTokens) {
 	t.Output += other.Output
 	t.CachedInput += other.CachedInput
 	t.CacheWrite += other.CacheWrite
+	t.Reasoning += other.Reasoning
 }
 
 // captureUsage records one model call: last is that call, total the thread so far. A turn
@@ -740,16 +793,27 @@ func (c *conversation) captureUsage(params json.RawMessage) {
 		return
 	}
 	c.mu.Lock()
-	if c.tokens == nil {
-		c.tokens = &nativeTokens{}
+	if len(c.request.Input) == 0 { // Otherwise modelStep counts: this report can come after the run's end.
+		if c.tokens == nil {
+			c.tokens = &nativeTokens{}
+		}
+		c.tokens.add(update.TokenUsage.Last)
 	}
-	c.tokens.add(update.TokenUsage.Last)
 	c.thread = &ThreadUsage{Tokens: update.TokenUsage.Total.common()}
 	c.context = nil
 	if window := update.TokenUsage.ModelContextWindow; window != nil {
 		c.context = &agent.ContextUsage{Window: *window, Used: update.TokenUsage.Last.Input}
 	}
 	c.mu.Unlock()
+}
+
+func (c *conversation) turnTokensLocked() *agent.Tokens {
+	if c.tokens == nil {
+		return nil
+	}
+	tokens := c.tokens.common()
+
+	return &tokens
 }
 
 func (c *conversation) completed(params, raw json.RawMessage) (*agent.Result, error) {
@@ -773,21 +837,17 @@ func (c *conversation) completed(params, raw json.RawMessage) (*agent.Result, er
 			text = item.Text
 		}
 	}
-	var tokens *agent.Tokens
-	if c.tokens != nil {
-		turn := c.tokens.common()
-		tokens = &turn
-	}
-	thread, usage := c.thread, c.context
-	c.mu.Unlock()
+	tokens, thread, usage := c.turnTokensLocked(), c.thread, c.context
 	result := outcome(notification.Turn.Status)
-	failure := ""
+
+	c.mu.Unlock()
+	failure, cause := "", agent.Cause("")
 	if result != agent.OutcomeCompleted {
-		failure = turnError(notification.Turn.Error, notification.Turn.Status)
+		failure, cause = turnError(notification.Turn.Error, notification.Turn.Status), turnCause(notification.Turn.Error)
 	}
 
 	return &agent.Result{
-		Text: text, Outcome: result, Error: failure, Tokens: tokens, Context: usage,
+		Text: text, Outcome: result, Error: failure, Cause: cause, Tokens: tokens, Context: usage,
 		Provider: agent.ResultProvider{Provider: agent.NewProvider(Name, ResultFields{Reason: notification.Turn.Status, Thread: thread}, raw)},
 	}, nil
 }

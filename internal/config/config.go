@@ -9,10 +9,12 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,9 +29,14 @@ const EnvPrefix = "NATIVE_AGENT_"
 
 // Config is the validated runtime configuration. Treat it as read-only.
 type Config struct {
-	Network Network
-	Auth    Auth
-	Log     Log
+	WebhookURL        string
+	WebhookSecret     []byte
+	OpenAICompat      bool
+	OpenAIRemoteMedia bool
+	OpenAIPromptDir   string
+	Network           Network
+	Auth              Auth
+	Log               Log
 	// Docs serves /openapi.yaml and the /docs reference UI without a token.
 	Docs bool
 	// Agent is the single agent served by this process (NATIVE_AGENT_AGENT).
@@ -139,6 +146,11 @@ type spec struct {
 	Agent       string `env:"AGENT"`
 	SandboxMode string `env:"SANDBOX_MODE"`
 
+	WebhookURL           string     `env:"WEBHOOK_URL"`
+	WebhookSecret        string     `env:"WEBHOOK_SECRET"`
+	OpenAICompat         string     `env:"OPENAI_COMPAT"`
+	OpenAIRemoteMedia    string     `env:"OPENAI_REMOTE_MEDIA"`
+	OpenAIPromptDir      string     `env:"OPENAI_PROMPT_DIR"`
 	Listen               string     `env:"LISTEN"`
 	AllowedIPs           []ipPrefix `env:"ALLOWED_IPS" envSeparator:","`
 	Token                string     `env:"TOKEN"`
@@ -212,12 +224,37 @@ func Load(environ map[string]string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	var secret []byte
+	if raw.WebhookSecret != "" {
+		encoded, ok := strings.CutPrefix(raw.WebhookSecret, "whsec_")
+		secret, err = base64.StdEncoding.DecodeString(encoded)
+		if !ok || err != nil || len(secret) < 32 {
+			return Config{}, errors.New("WEBHOOK_SECRET requires whsec_ and at least 32 base64-encoded bytes")
+		}
+	}
+	compatMode := strings.ToLower(strings.TrimSpace(raw.OpenAICompat))
+	if compatMode != "" && compatMode != "off" && compatMode != "emulate" {
+		return Config{}, errors.New("OPENAI_COMPAT must be empty, off or emulate")
+	}
+	remoteMedia := strings.ToLower(strings.TrimSpace(raw.OpenAIRemoteMedia))
+	if remoteMedia != "" && remoteMedia != "off" && remoteMedia != "public_https" {
+		return Config{}, errors.New("OPENAI_REMOTE_MEDIA must be empty, off or public_https")
+	}
+	promptDir := strings.TrimSpace(raw.OpenAIPromptDir)
+	if promptDir != "" && !filepath.IsAbs(promptDir) {
+		return Config{}, errors.New("OPENAI_PROMPT_DIR must be empty or an absolute path")
+	}
 	cfg := Config{
-		Agent:       agentName,
-		SandboxMode: strings.ToLower(strings.TrimSpace(raw.SandboxMode)),
-		Network:     Network{Listen: raw.Listen, AllowedIPs: prefixes(raw.AllowedIPs)},
-		Auth:        auth,
-		Docs:        raw.Docs,
+		WebhookURL:        raw.WebhookURL,
+		WebhookSecret:     secret,
+		OpenAICompat:      compatMode == "emulate",
+		OpenAIRemoteMedia: remoteMedia == "public_https",
+		OpenAIPromptDir:   promptDir,
+		Agent:             agentName,
+		SandboxMode:       strings.ToLower(strings.TrimSpace(raw.SandboxMode)),
+		Network:           Network{Listen: raw.Listen, AllowedIPs: prefixes(raw.AllowedIPs)},
+		Auth:              auth,
+		Docs:              raw.Docs,
 		Log: Log{
 			Level:     raw.LogLevel,
 			Format:    strings.ToLower(raw.LogFormat),
@@ -327,6 +364,13 @@ func (c Config) Validate() error {
 		}
 	}
 
+	if c.WebhookURL != "" || len(c.WebhookSecret) > 0 {
+		endpoint, parseErr := url.Parse(c.WebhookURL)
+		check(parseErr == nil && endpoint.Scheme == "https" && endpoint.Hostname() != "" && endpoint.User == nil && endpoint.Fragment == "" && len(c.WebhookSecret) >= 32, "set WEBHOOK_URL to an HTTPS endpoint without credentials or a fragment and set WEBHOOK_SECRET")
+	}
+	if c.OpenAIPromptDir != "" {
+		check(filepath.IsAbs(c.OpenAIPromptDir), "%sOPENAI_PROMPT_DIR must be empty or an absolute path", EnvPrefix)
+	}
 	check(c.Agent != "", "%sAGENT must name the agent to serve", EnvPrefix)
 	check(c.SandboxMode == "cli" || c.SandboxMode == "external", "%sSANDBOX_MODE must be cli or external", EnvPrefix)
 	listen, err := netip.ParseAddrPort(c.Network.Listen)

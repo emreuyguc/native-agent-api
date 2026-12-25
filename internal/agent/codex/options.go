@@ -122,10 +122,6 @@ func (o *RequestOptions) threadParams(params map[string]any) {
 	if len(o.Config) > 0 {
 		params["config"] = o.Config
 	}
-	if params["ephemeral"] == true {
-		// A call without a workspace loads no MCP server: their tools run outside the sandbox.
-		params["config"] = map[string]any{"mcp_servers": map[string]any{}}
-	}
 	if o.DeveloperInstructions != "" {
 		params["developerInstructions"] = o.DeveloperInstructions
 	}
