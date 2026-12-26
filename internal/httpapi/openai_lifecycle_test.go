@@ -27,7 +27,7 @@ func lookupScript(ctx context.Context, s *agenttest.Session) error {
 		return talkative(ctx, s)
 	}
 	n := int64(3)
-	return errors.Join(s.StartTurn(), s.Output(agent.Event{Type: "reasoning", Reasoning: []agent.Reasoning{{Summary: []string{"search"}, Native: json.RawMessage(`{"type":"reasoning","encrypted_content":"opaque"}`)}}}), s.Output(agent.Event{Type: "result", Result: &agent.Result{Outcome: agent.OutcomeCompleted, ToolCalls: []agent.ToolCall{{ID: "lookup1", Name: "lookup", Arguments: `{"key":"a"}`}}, Tokens: &agent.Tokens{Output: &n, Reasoning: &n}}}))
+	return errors.Join(s.StartTurn(), s.Output(agent.Event{Type: "reasoning", Reasoning: []agent.Reasoning{{Summary: []string{"search"}, Native: json.RawMessage(`{"type":"reasoning","id":"rs_native_1","encrypted_content":"opaque"}`)}}}), s.Output(agent.Event{Type: "result", Result: &agent.Result{Outcome: agent.OutcomeCompleted, ToolCalls: []agent.ToolCall{{ID: "lookup1", Name: "lookup", Arguments: `{"key":"a"}`}}, Tokens: &agent.Tokens{Output: &n, Reasoning: &n}}}))
 }
 
 func TestResponseToolHistory(t *testing.T) {
@@ -60,6 +60,11 @@ func TestResponseToolHistory(t *testing.T) {
 	post(fmt.Sprintf(`{"model":"sonnet","input":[{"type":"item_reference","id":%q},{"type":"item_reference","id":%q},%s]}`, first.Output[0].ID, first.Output[1].ID, result))
 	if got := fake.LastRequest().Input; len(got) != 3 || got[0].Kind != agent.ItemReasoning {
 		t.Fatalf("resolved %+v", got)
+	}
+	// The provider rejects encrypted reasoning that comes back under another ID.
+	post(fmt.Sprintf(`{"model":"sonnet","store":false,"input":[{"type":"reasoning","id":%q,"summary":[],"encrypted_content":"opaque"},{"type":"function_call","call_id":"lookup1","name":"lookup","arguments":"{}"},%s],%s}`, first.Output[0].ID, result, lookupTools))
+	if got := fake.LastRequest().Input; len(got) != 3 || !strings.Contains(string(got[0].Reasoning.Native), `"id":"rs_native_1"`) {
+		t.Fatalf("lost the native reasoning ID: %+v", got)
 	}
 	list := base + "/" + branch.ID + "/input_items"
 	_, data = do(t, http.MethodGet, list+"?order=asc&limit=2", nil)

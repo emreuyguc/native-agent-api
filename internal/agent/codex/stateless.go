@@ -130,9 +130,11 @@ func turnInput(parts []agent.Part) ([]userInput, error) {
 	return input, nil
 }
 
-// reasoningItem is the native reasoning item. Its content is encrypted for the provider.
+// reasoningItem is the native reasoning item. Its content is encrypted for the provider, which
+// accepts it only under its original ID. Codex gives an item without an ID a new one.
 type reasoningItem struct {
 	Type             string          `json:"type"`
+	ID               string          `json:"id,omitempty"`
 	Summary          json.RawMessage `json:"summary"`
 	EncryptedContent string          `json:"encrypted_content"`
 }
