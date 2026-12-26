@@ -256,7 +256,11 @@ func translateMessages(req *agent.Request, param string, messages []openAIMessag
 			if m.Encrypted == "" {
 				return openAIInvalid(param, "reasoning needs encrypted_content or a stored item ID")
 			}
-			data, _ := json.Marshal(map[string]any{"type": "reasoning", "encrypted_content": m.Encrypted, "summary": m.Summary})
+			native := map[string]any{"type": "reasoning", "encrypted_content": m.Encrypted, "summary": m.Summary}
+			if id := nativeItemID(m.ID); id != "" {
+				native["id"] = id
+			}
+			data, _ := json.Marshal(native)
 			req.Input = append(req.Input, agent.Item{Kind: agent.ItemReasoning, Reasoning: agent.Reasoning{Native: data}})
 		case "", "message":
 			if err := m.appendMessage(req, param, &instructions, &legacySeq, &legacyOpenID); err != nil {

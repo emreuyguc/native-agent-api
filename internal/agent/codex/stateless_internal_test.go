@@ -27,7 +27,7 @@ func TestClientCallBatch(t *testing.T) {
 	for _, line := range []string{
 		`{"method":"rawResponseItem/completed","params":{"item":{"type":"function_call","name":"lookup","call_id":"old","arguments":"{}"}}}`,
 		`{"method":"turn/started","params":{}}`,
-		`{"method":"rawResponseItem/completed","params":{"item":{"type":"reasoning","summary":[{"text":"plan"}],"encrypted_content":"opaque"}}}`,
+		`{"method":"rawResponseItem/completed","params":{"item":{"type":"reasoning","id":"rs_native","summary":[{"text":"plan"}],"encrypted_content":"opaque"}}}`,
 		`{"method":"rawResponseItem/completed","params":{"item":{"type":"function_call","name":"lookup","call_id":"one","arguments":"{}"}}}`,
 		`{"id":12,"method":"item/tool/call","params":{"callId":"one"}}`,
 		`{"method":"rawResponseItem/completed","params":{"item":{"type":"function_call","name":"lookup","call_id":"two","arguments":"{}"}}}`,
@@ -40,8 +40,13 @@ func TestClientCallBatch(t *testing.T) {
 	if !errors.Is(err, errStepDone) || result == nil || len(result.ToolCalls) != 2 || result.ToolCalls[0].ID != "one" || *result.Tokens.Reasoning != 4 || len(thoughts) != 1 || thoughts[0].Summary[0] != "plan" {
 		t.Fatalf("result %+v %v", result, err)
 	}
-	if _, err := responseItem(agent.Item{Kind: agent.ItemReasoning, Reasoning: thoughts[0]}); err != nil {
+	// Without its ID, Codex gives the item a new one and the provider rejects the encrypted content.
+	item, err := responseItem(agent.Item{Kind: agent.ItemReasoning, Reasoning: thoughts[0]})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if native, ok := item.(reasoningItem); !ok || native.ID != "rs_native" || native.EncryptedContent != "opaque" {
+		t.Fatalf("reasoning item %+v", item)
 	}
 }
 

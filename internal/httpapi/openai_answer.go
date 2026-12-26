@@ -363,9 +363,33 @@ func (r *responseWriter) itemID(prefix string) string {
 	return fmt.Sprintf("%s_%s_%d", prefix, strings.TrimPrefix(r.response.ID, openAIResponsePrefix), len(r.response.Output))
 }
 
+// nativeItemID returns the agent's own ID at the end of a reasoning item ID,
+// rs_<run ID>_<index>_<native ID>, or empty.
+func nativeItemID(id string) string {
+	parts := strings.SplitN(id, "_", 4)
+	if len(parts) < 4 {
+		return ""
+	}
+
+	return parts[3]
+}
+
 func (r *responseWriter) reasoning(value agent.Reasoning) {
 	parts := []summaryPart{}
-	item := responseMessage{ID: r.itemID("rs"), Type: "reasoning", Status: "in_progress", Summary: &parts, native: &agent.Item{Kind: agent.ItemReasoning, Reasoning: value}}
+	id, encrypted := r.itemID("rs"), ""
+	if r.encrypted {
+		var native struct {
+			ID        string `json:"id"`
+			Encrypted string `json:"encrypted_content"`
+		}
+		_ = json.Unmarshal(value.Native, &native)
+		encrypted = native.Encrypted
+		// The client keeps this item, so its ID carries the native one that the content is bound to.
+		if native.ID != "" {
+			id += "_" + native.ID
+		}
+	}
+	item := responseMessage{ID: id, Type: "reasoning", Status: "in_progress", Summary: &parts, native: &agent.Item{Kind: agent.ItemReasoning, Reasoning: value}}
 	index := len(r.response.Output)
 	_ = r.send("response.output_item.added", map[string]any{"output_index": index, "item": item})
 	if r.response.Reasoning.Summary != nil {
@@ -386,14 +410,7 @@ func (r *responseWriter) reasoning(value agent.Reasoning) {
 			parts = append(parts, part)
 		}
 	}
-	if r.encrypted {
-		var native struct {
-			Encrypted string `json:"encrypted_content"`
-		}
-		_ = json.Unmarshal(value.Native, &native)
-		item.Encrypted = native.Encrypted
-	}
-	item.Status = "completed"
+	item.Encrypted, item.Status = encrypted, "completed"
 	r.response.Output = append(r.response.Output, item)
 	_ = r.send("response.output_item.done", map[string]any{"output_index": index, "item": item})
 }

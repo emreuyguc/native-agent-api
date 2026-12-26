@@ -69,7 +69,7 @@ at `/openai/v1` so they do not start an agent in a workspace.
 | `temperature`, `top_p`, `stop` | Forwarded natively when the adapter advertises `sampling` (Claude Code via `CLAUDE_CODE_EXTRA_BODY`); otherwise listed in `X-Ignored-Parameters` |
 | `reasoning_effort`, `reasoning.effort` | One of the model's efforts. Omitted: the CLI decides |
 | `reasoning.summary` | `auto`, `concise`, `detailed` or `none` (Responses) |
-| `include` | `reasoning.encrypted_content` returns native reasoning data for multi-turn continuation; other values are reported in `X-Ignored-Parameters` |
+| `include` | `reasoning.encrypted_content` returns native reasoning data for multi-turn continuation. Send the item back with its `id` unchanged: the content is bound to it. Other values are reported in `X-Ignored-Parameters` |
 | `response_format`, `text.format` | `text` or `json_schema`. `json_object` is supported when `NATIVE_AGENT_OPENAI_COMPAT=emulate` |
 | `n` | Chat Completions: `1` in strict mode; `1` to `4` on `/openai/v1` (non-streaming) when `NATIVE_AGENT_OPENAI_COMPAT=emulate` |
 | `stream`, `stream_options.include_usage` | Server-Sent Events streaming. Responses streams keep stable `sequence_number` values for resume |

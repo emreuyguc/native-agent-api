@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- Codex CLI: a request that gives reasoning back, with `encrypted_content` or a stored ID, no longer
+  fails with `invalid_encrypted_content`. The reasoning item keeps its native ID.
+
 ## [0.3.0] - 2026-12-25
 
 Full OpenAI API support across Responses (HTTP, SSE, WebSocket), Chat Completions and Conversations,
